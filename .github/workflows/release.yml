@@ -92,12 +92,51 @@ jobs:
             --hidden-import=pynput.mouse._darwin \
             main.py
 
+      - name: Sign macOS app bundle
+        env:
+          APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+        run: |
+          if [ -n "$APPLE_CERT_P12_BASE64" ] && [ -n "$APPLE_CERT_PASSWORD" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            echo "Importing Apple Developer ID certificate..."
+            KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+            KEYCHAIN_PASS="$(openssl rand -hex 16)"
+            security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+            security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            echo "$APPLE_CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+            security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+            security list-keychain -d user -s "$KEYCHAIN_PATH"
+            codesign --force --deep --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" dist/NotchType.app
+          else
+            echo "No Apple Developer ID secrets configured; applying clean ad-hoc signature..."
+            codesign --force --deep --sign - dist/NotchType.app
+          fi
+          codesign --verify --deep --strict --verbose=2 dist/NotchType.app
+
       - name: Package macOS DMG and ZIP
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
           mkdir -p dmg_stage
           cp -R dist/NotchType.app dmg_stage/
           ln -s /Applications dmg_stage/Applications
           hdiutil create -volname "NotchType" -srcfolder dmg_stage -ov -format UDZO dist/NotchType-macOS.dmg
+          if [ -n "$APPLE_SIGNING_IDENTITY" ] && [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
+            codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" dist/NotchType-macOS.dmg
+            xcrun notarytool submit dist/NotchType-macOS.dmg \
+              --apple-id "$APPLE_ID" \
+              --team-id "$APPLE_TEAM_ID" \
+              --password "$APPLE_APP_PASSWORD" \
+              --wait
+            xcrun stapler staple dist/NotchType-macOS.dmg
+            xcrun stapler staple dist/NotchType.app
+          fi
           ditto -c -k --sequesterRsrc --keepParent dist/NotchType.app dist/NotchType-macOS.zip
 
       - name: Upload macOS artifacts
@@ -144,6 +183,10 @@ jobs:
 
             - **Windows:** Download `NotchType-Windows.exe` and run directly.
             - **macOS:** Download `NotchType-macOS.dmg`, open it, and drag **NotchType** to **Applications** (or unzip `NotchType-macOS.zip`).
+              - **If macOS says it cannot verify the app is free of malware:** Because this open-source build is not notarized with a paid Apple Developer account, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to NotchType — or run this once in Terminal:
+                ```bash
+                xattr -cr /Applications/NotchType.app
+                ```
           files: |
             release-assets/NotchType-Windows.exe
             release-assets/NotchType-macOS.dmg

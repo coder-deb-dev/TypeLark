@@ -16,6 +16,7 @@ Download the latest release from the **[Releases](https://github.com/ShawonPaul7
 
 - **Windows:** Download `NotchType-Windows.exe` and double-click to run (no installer required).
 - **macOS:** Download `NotchType-macOS.dmg`, open it, and drag **NotchType** into **Applications**.
+  - **First launch (Gatekeeper warning):** Because NotchType is an open-source build without paid Apple Developer notarization, macOS may say it cannot verify the app is free of malware. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to NotchType — or run `xattr -cr /Applications/NotchType.app` once in Terminal.
   - On first launch, macOS requires **Accessibility** and **Input Monitoring** permissions (*System Settings → Privacy & Security*) so global hotkeys and typing work across apps.
 
 ## Run from Source

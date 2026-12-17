@@ -28,5 +28,8 @@ rm -rf NotchType.iconset
 echo "Building NotchType for macOS..."
 "$PY" -m PyInstaller --noconfirm --clean --windowed --onedir --name NotchType --icon NotchType.icns --add-data "NotchType.png:." --osx-bundle-identifier com.shawonpaul.notchtype --hidden-import=pynput.keyboard._darwin --hidden-import=pynput.mouse._darwin main.py
 
+echo "Signing macOS app bundle (ad-hoc)..."
+codesign --force --deep --sign - dist/NotchType.app
+
 echo ""
 echo "Build complete: dist/NotchType.app"
