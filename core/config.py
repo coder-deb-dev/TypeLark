@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 APP_NAME = "NotchType"
-APP_VERSION = "1.1.5"
+APP_VERSION = "1.1.6"
 ORG_NAME = "NotchType"
 PLUGIN_API_VERSION = 1
 

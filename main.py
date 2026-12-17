@@ -2,7 +2,35 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
+from pathlib import Path
+
+
+def _reexec_in_venv_if_needed() -> None:
+    """If launched with a system Python missing PySide6, relaunch using local .venv."""
+    if getattr(sys, "frozen", False):
+        return
+    try:
+        import PySide6  # noqa: F401
+        return
+    except ModuleNotFoundError:
+        pass
+
+    root = Path(__file__).resolve().parent
+    candidates = [
+        root / ".venv" / "Scripts" / "python.exe",
+        root / ".venv" / "bin" / "python",
+    ]
+    current = Path(sys.executable).resolve()
+    for venv_python in candidates:
+        if venv_python.exists() and venv_python.resolve() != current:
+            raise SystemExit(
+                subprocess.call([str(venv_python), str(Path(__file__).resolve()), *sys.argv[1:]])
+            )
+
+
+_reexec_in_venv_if_needed()
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
