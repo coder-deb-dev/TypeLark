@@ -182,11 +182,12 @@ jobs:
             ## Install NotchType
 
             - **Windows:** Download `NotchType-Windows.exe` and run directly.
-            - **macOS:** Download `NotchType-macOS.dmg`, open it, and drag **NotchType** to **Applications** (or unzip `NotchType-macOS.zip`).
-              - **If macOS says it cannot verify the app is free of malware:** Because this open-source build is not notarized with a paid Apple Developer account, go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to NotchType — or run this once in Terminal:
-                ```bash
-                xattr -cr /Applications/NotchType.app
-                ```
+            - **macOS (Recommended — 1-line install, skips Apple's malware warning):** Run in Terminal:
+              ```bash
+              curl -fsSL https://raw.githubusercontent.com/ShawonPaul7/NotchType/main/install_macos.sh | bash
+              ```
+            - **macOS (Manual):** Download `NotchType-macOS.dmg`, open it, and drag **NotchType** to **Applications** (or unzip `NotchType-macOS.zip`).
+              - **If macOS says it cannot verify the app is free of malware:** Go to **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to NotchType — or run `xattr -cr /Applications/NotchType.app` once in Terminal.
           files: |
             release-assets/NotchType-Windows.exe
             release-assets/NotchType-macOS.dmg
