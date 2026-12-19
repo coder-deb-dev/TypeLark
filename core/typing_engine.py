@@ -140,7 +140,7 @@ class TypingWorker(QThread):
     """Types ``text`` into whatever window currently has keyboard focus."""
 
     progressChanged = Signal(int)  # 0..100
-    wpmChanged = Signal(int)  # current live WPM when auto-boost increases speed
+    wpmChanged = Signal(int)  # current live WPM when auto-boost toggles on/off
     pluginFailed = Signal(list)  # list[str] of non-fatal plugin error messages
     dispatchFailed = Signal(str)  # fatal OS input error
     runFinished = Signal(bool, int, int)  # completed, chars_typed, total_chars
@@ -313,13 +313,17 @@ class TypingWorker(QThread):
             self.runFinished.emit(False, 0, total)
             return
 
-        current_wpm = self.wpm
+        initial_wpm = self.wpm
+        current_wpm = initial_wpm
+        boosted_wpm = min(MAX_SPEED_WPM, initial_wpm + self.speed_ramp_wpm)
+        boost_active = False
         base = estimate_base_delay(current_wpm)
         rng = self._rng
         error_probability = max(0, min(MAX_ERROR_RATE, self.error_rate)) / 100.0
-        next_boost_at: float | None = None
-        if self.speed_ramp_enabled and current_wpm < MAX_SPEED_WPM:
-            next_boost_at = time.monotonic() + next_ramp_delay(self.speed_ramp_interval_sec, rng)
+        interval_sec = float(self.speed_ramp_interval_sec)
+        next_toggle_at: float | None = None
+        if self.speed_ramp_enabled and boosted_wpm > initial_wpm:
+            next_toggle_at = time.monotonic() + interval_sec
 
         i = 0
         typed = 0
@@ -327,19 +331,13 @@ class TypingWorker(QThread):
             while i < total:
                 if self._stop.is_set():
                     break
-                if next_boost_at is not None and time.monotonic() >= next_boost_at:
-                    new_wpm = min(MAX_SPEED_WPM, current_wpm + self.speed_ramp_wpm)
-                    if new_wpm != current_wpm:
-                        current_wpm = new_wpm
-                        base = estimate_base_delay(current_wpm)
-                        context["wpm"] = current_wpm
-                        self.wpmChanged.emit(current_wpm)
-                    if current_wpm < MAX_SPEED_WPM:
-                        next_boost_at = time.monotonic() + next_ramp_delay(
-                            self.speed_ramp_interval_sec, rng
-                        )
-                    else:
-                        next_boost_at = None
+                if next_toggle_at is not None and time.monotonic() >= next_toggle_at:
+                    boost_active = not boost_active
+                    current_wpm = boosted_wpm if boost_active else initial_wpm
+                    base = estimate_base_delay(current_wpm)
+                    context["wpm"] = current_wpm
+                    self.wpmChanged.emit(current_wpm)
+                    next_toggle_at = time.monotonic() + interval_sec
                 char = text[i]
                 delay = self._compute_delay(char, i, text, pipeline, context, base)
                 if not self._wait(delay):

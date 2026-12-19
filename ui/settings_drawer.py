@@ -202,10 +202,10 @@ class SettingsDrawer(QWidget):
 
         self._ramp_check = SquareCheck(
             self,
-            tooltip="Automatically increase WPM at random intervals while typing",
+            tooltip="Automatically boost WPM for the set interval, then reset to starting WPM",
         )
         root.addLayout(
-            self._check_row("AUTO BOOST", self._ramp_check, "Randomly speed up over time")
+            self._check_row("AUTO BOOST", self._ramp_check, "Boost temporarily, then reset")
         )
 
         self._ramp_body = QWidget(self)
@@ -238,7 +238,7 @@ class SettingsDrawer(QWidget):
         self._ramp_interval_spin.setFixedWidth(92)
         self._ramp_interval_spin.setFixedHeight(26)
         self._ramp_interval_spin.setToolTip(
-            "Maximum seconds between random speed boosts (e.g. 40 or 60)"
+            "Seconds to wait before boosting and how long the boost lasts (e.g. 40 or 60)"
         )
         self._ramp_interval_spin.setStyleSheet(
             f"QSpinBox {{ background: {PAPER}; color: {INK}; border: 1px solid {BORDER}; "
@@ -246,7 +246,7 @@ class SettingsDrawer(QWidget):
             f"QSpinBox:focus {{ border-color: {TERRACOTTA}; }}"
         )
         interval_hint = serif_label(
-            "random trigger up to this time", pixel=13, italic=True, color=MUTED, parent=self._ramp_body
+            "wait & boost duration, then reset", pixel=13, italic=True, color=MUTED, parent=self._ramp_body
         )
         interval_row.addWidget(interval_lbl)
         interval_row.addWidget(self._ramp_interval_spin)
