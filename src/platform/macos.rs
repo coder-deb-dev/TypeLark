@@ -1,10 +1,10 @@
 use super::Front;
-use notchtype::config::app_key;
-use notchtype::plan::Key;
-use notchtype::typer::Keyboard;
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSScreen, NSWorkspace};
 use std::ffi::c_void;
+use typelark::config::app_key;
+use typelark::plan::Key;
+use typelark::typer::Keyboard;
 
 pub const TOP_INSET: f32 = 0.0;
 pub const SEE_THROUGH: bool = true;
@@ -83,7 +83,7 @@ pub fn place(window: &slint::Window, _id: isize, x: f32, y: f32, w: f32, h: f32)
 /// macOS brings a running app forward by itself.
 pub fn show_running_copy() {}
 
-/// True once the user has turned on Accessibility for NotchType.
+/// True once the user has turned on Accessibility for TypeLark.
 pub fn can_type() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
@@ -109,11 +109,11 @@ fn open(what: &std::ffi::OsStr) -> bool {
 /// keep its Accessibility permission.
 pub fn location_problem() -> Option<&'static str> {
     let path = std::env::current_exe().ok()?;
-    is_temporary_copy(&path.to_string_lossy()).then_some("Move NotchType into Applications, then open it there")
+    is_temporary_copy(&path.to_string_lossy()).then_some("Move TypeLark into Applications, then open it there")
 }
 
 fn is_temporary_copy(path: &str) -> bool {
-    path.contains("/AppTranslocation/") || path.starts_with("/Volumes/NotchType")
+    path.contains("/AppTranslocation/") || path.starts_with("/Volumes/TypeLark")
 }
 
 /// Why typing is paused, when it isn't simply because another app is in front.
@@ -124,7 +124,7 @@ pub fn why_paused(target: isize) -> Option<&'static str> {
 
 fn pause_reason(trusted: bool, flags: u64, in_front: bool) -> Option<&'static str> {
     if !trusted {
-        Some("Paused. Turn on Accessibility for NotchType to continue")
+        Some("Paused. Turn on Accessibility for TypeLark to continue")
     } else if in_front && keys_held(flags) {
         Some("Paused. Let go of Shift, Control, Option and Command")
     } else {
@@ -216,7 +216,7 @@ impl Keyboard for SystemKeyboard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use notchtype::config::Config;
+    use typelark::config::Config;
 
     #[test]
     fn us_keys_match_apple_key_codes() {
@@ -269,10 +269,10 @@ mod tests {
 
     #[test]
     fn copies_that_lose_their_permission_are_recognised() {
-        assert!(is_temporary_copy("/Volumes/NotchType/NotchType.app/Contents/MacOS/notchtype"));
-        assert!(is_temporary_copy("/private/var/folders/x/AppTranslocation/1/d/NotchType.app/Contents/MacOS/notchtype"));
-        assert!(!is_temporary_copy("/Applications/NotchType.app/Contents/MacOS/notchtype"));
-        assert!(!is_temporary_copy("/Volumes/Work/Applications/NotchType.app/Contents/MacOS/notchtype"));
+        assert!(is_temporary_copy("/Volumes/TypeLark/TypeLark.app/Contents/MacOS/typelark"));
+        assert!(is_temporary_copy("/private/var/folders/x/AppTranslocation/1/d/TypeLark.app/Contents/MacOS/typelark"));
+        assert!(!is_temporary_copy("/Applications/TypeLark.app/Contents/MacOS/typelark"));
+        assert!(!is_temporary_copy("/Volumes/Work/Applications/TypeLark.app/Contents/MacOS/typelark"));
     }
 
     #[test]

@@ -39,12 +39,12 @@ jobs:
         run: |
           mkdir dist
           if [ "$RUNNER_OS" = Windows ]; then
-            cp target/release/notchtype.exe dist/
+            cp target/release/typelark.exe dist/
           else
-            tar -czf dist/notchtype-macos.tar.gz -C target/release notchtype
+            tar -czf dist/typelark-macos.tar.gz -C target/release typelark
           fi
       - uses: actions/upload-artifact@v7
         with:
-          name: notchtype-${{ runner.os }}
+          name: typelark-${{ runner.os }}
           path: dist
           if-no-files-found: error

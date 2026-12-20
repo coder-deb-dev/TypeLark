@@ -3,7 +3,7 @@ import { Theme, Label, Hint, Heading, Button, Toggle, Slider, Editor } from "wid
 export { Theme }
 
 export component NotchWindow inherits Window {
-    title: "NotchType";
+    title: "TypeLark";
     no-frame: true;
     always-on-top: true;
     background: see-through ? transparent : Theme.bg;
@@ -19,7 +19,7 @@ export component NotchWindow inherits Window {
     // True while counting down, typing or paused.
     in property <bool> busy;
     in property <float> progress;
-    in property <string> status: "NotchType";
+    in property <string> status: "TypeLark";
     in property <string> message;
     in property <bool> problem;
     in property <string> start-key;
@@ -46,7 +46,7 @@ export component NotchWindow inherits Window {
             y: root.top-inset;
             height: parent.height - root.top-inset;
             accessible-role: button;
-            accessible-label: root.busy ? root.status + ". Click to stop" : "Open NotchType";
+            accessible-label: root.busy ? root.status + ". Click to stop" : "Open TypeLark";
             accessible-action-default => { root.pill-clicked(); }
             TouchArea { mouse-cursor: pointer; clicked => { root.pill-clicked(); } }
             HorizontalLayout {
@@ -87,7 +87,7 @@ export component NotchWindow inherits Window {
                 spacing: 8px;
                 HorizontalLayout {
                     spacing: 4px;
-                    Label { text: "NotchType"; font-weight: 600; horizontal-stretch: 1; }
+                    Label { text: "TypeLark"; font-weight: 600; horizontal-stretch: 1; }
                     Button { text: "Clear"; quiet: true; enabled: editor.text != ""; clicked => { editor.text = ""; root.edited(); editor.focus(); } }
                     Button { text: "Settings"; quiet: true; clicked => { root.settings(); } }
                     Button { text: "Close"; quiet: true; clicked => { root.collapse(); } }
@@ -199,7 +199,7 @@ component ShortcutRow inherits Rectangle {
 }
 
 export component SettingsWindow inherits Window {
-    title: "NotchType settings";
+    title: "TypeLark settings";
     in property <image> app-icon;
     icon: app-icon;
     background: Theme.bg;
@@ -273,7 +273,7 @@ export component SettingsWindow inherits Window {
 
         if root.page == 0: Page {
             title: "Typing";
-            intro: "Choose how NotchType types. You can give any app its own settings; it uses them whenever you type into that app.";
+            intro: "Choose how TypeLark types. You can give any app its own settings; it uses them whenever you type into that app.";
             HorizontalLayout {
                 spacing: 6px;
                 alignment: start;
@@ -319,7 +319,7 @@ export component SettingsWindow inherits Window {
 
         if root.page == 1: Page {
             title: "Shortcuts";
-            intro: "These work in every app. The stop shortcut is only taken while NotchType is typing, so the key keeps its normal job the rest of the time.";
+            intro: "These work in every app. The stop shortcut is only taken while TypeLark is typing, so the key keeps its normal job the rest of the time.";
             ShortcutRow {
                 text: "Start typing";
                 hint: "Press it again to stop.";
@@ -347,7 +347,7 @@ export component SettingsWindow inherits Window {
                 value <=> root.start-delay;
                 edited => { root.edited(); }
             }
-            Hint { text: "This gives you time to click where the text should go. If you switch to another window while it types, NotchType pauses until you come back."; }
+            Hint { text: "This gives you time to click where the text should go. If you switch to another window while it types, TypeLark pauses until you come back."; }
         }
 
         if root.page == 2: Page {
@@ -397,13 +397,13 @@ export component SettingsWindow inherits Window {
                 }
             }
             Toggle { text: "Animations"; hint: "Turn this off if you prefer things not to move."; checked <=> root.animations; toggled => { root.edited(); } }
-            Toggle { text: "Hide the notch when it's not typing"; hint: "Open NotchType from its icon near the clock instead. Your shortcuts still work."; checked <=> root.hide-notch; toggled => { root.edited(); } }
+            Toggle { text: "Hide the notch when it's not typing"; hint: "Open TypeLark from its icon near the clock instead. Your shortcuts still work."; checked <=> root.hide-notch; toggled => { root.edited(); } }
         }
 
         if root.page == 4: Page {
-            title: "About NotchType " + root.version;
+            title: "About TypeLark " + root.version;
             intro: "Free and open source under the MIT License. Based on the original NotchType by ShawonPaul7 and the NotchType contributors. This version is made by Coder-DEB.";
-            Hint { text: "NotchType never goes online. It collects nothing, and the text you paste is forgotten when you quit."; font-size: 13px; }
+            Hint { text: "TypeLark never goes online. It collects nothing, and the text you paste is forgotten when you quit."; font-size: 13px; }
             Hint { text: "Made for demos, tutorials, virtual machines, remote desktops and people who find typing hard. Please follow the rules of the school, workplace or website where you use it."; font-size: 13px; }
             HorizontalLayout {
                 alignment: start;
@@ -413,7 +413,7 @@ export component SettingsWindow inherits Window {
         }
 
         if root.page == 5: Page {
-            title: "Welcome to NotchType";
+            title: "Welcome to TypeLark";
             intro: "It types text for you, one key at a time, into any app. Handy for demos, tutorials, remote computers, or when typing is hard.";
             if root.needs-permission: Rectangle {
                 background: Theme.panel;
@@ -421,8 +421,8 @@ export component SettingsWindow inherits Window {
                 VerticalLayout {
                     padding: 14px;
                     spacing: 8px;
-                    Label { text: "First, let NotchType press keys"; font-weight: 600; }
-                    Hint { text: "Your Mac asks before any app may type for you. Press the button, find NotchType in the list and turn its switch on. This box disappears when it worked."; }
+                    Label { text: "First, let TypeLark press keys"; font-weight: 600; }
+                    Hint { text: "Your Mac asks before any app may type for you. Press the button, find TypeLark in the list and turn its switch on. This box disappears when it worked."; }
                     HorizontalLayout { alignment: start; Button { text: "Open Mac settings"; primary: true; clicked => { root.ask-permission(); } } }
                 }
             }

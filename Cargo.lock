@@ -2764,28 +2764,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "notchtype"
-version = "2.0.0"
-dependencies = [
- "arboard",
- "chrono",
- "fastrand",
- "global-hotkey",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "raw-window-handle",
- "rhai",
- "serde",
- "serde_json",
- "slint",
- "slint-build",
- "tray-icon",
- "windows-sys 0.101.0",
- "winresource",
-]
-
-[[package]]
 name = "num-traits"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4666,6 +4644,28 @@ checksum = "898160f1dfd383b4e92e17f0512a7d62f3c51c44937b23b6ffc3a1614a8eaccd"
 dependencies = [
  "bincode",
  "serde",
+]
+
+[[package]]
+name = "typelark"
+version = "2.0.0"
+dependencies = [
+ "arboard",
+ "chrono",
+ "fastrand",
+ "global-hotkey",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "rhai",
+ "serde",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "tray-icon",
+ "windows-sys 0.101.0",
+ "winresource",
 ]
 
 [[package]]

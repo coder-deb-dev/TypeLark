@@ -25,7 +25,7 @@ Plugins run in a closed interpreter. It has no functions for files, the internet
 
 Scripts that run too long or use too much memory are stopped, and your original text is typed instead. Extra pauses are limited to 2 seconds per character.
 
-NotchType remembers the exact file you allowed. If the file changes, the plugin is switched off until you allow it again.
+TypeLark remembers the exact file you allowed. If the file changes, the plugin is switched off until you allow it again.
 
 ## Coming from version 1
 

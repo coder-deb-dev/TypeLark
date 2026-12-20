@@ -7,7 +7,7 @@
 #[path = "../src/platform/mod.rs"]
 mod platform;
 
-use notchtype::{plan, typer};
+use typelark::{plan, typer};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

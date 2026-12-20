@@ -1,5 +1,5 @@
-# Measures startup time, memory and idle processor use of a NotchType build.
-#   powershell -File benchmark\measure.ps1 -Exe target\release\notchtype.exe
+# Measures startup time, memory and idle processor use of a TypeLark build.
+#   powershell -File benchmark\measure.ps1 -Exe target\release\typelark.exe
 # Uses a throwaway settings folder, so your own settings are not touched.
 param([Parameter(Mandatory)][string]$Exe, [int]$Starts = 5, [int]$IdleSeconds = 20)
 
@@ -17,7 +17,7 @@ public static class Win {
             uint owner; GetWindowThreadProcessId(w, out owner);
             if (owner == pid && IsWindowVisible(w)) {
                 var s = new StringBuilder(64); GetWindowText(w, s, 64);
-                if (s.ToString() == "NotchType") found = true;
+                if (s.ToString() == "TypeLark") found = true;
             }
             return !found;
         }, IntPtr.Zero);
@@ -26,10 +26,10 @@ public static class Win {
 }
 '@
 
-$data = Join-Path ([IO.Path]::GetTempPath()) "notchtype-bench-$PID"
+$data = Join-Path ([IO.Path]::GetTempPath()) "typelark-bench-$PID"
 New-Item -ItemType Directory $data | Out-Null
 '{"welcomed":true}' | Set-Content (Join-Path $data 'config.json') -Encoding ascii
-$env:NOTCHTYPE_DIR = $data
+$env:TYPELARK_DIR = $data
 $path = (Resolve-Path $Exe).Path
 try {
     $times = foreach ($i in 1..$Starts) {

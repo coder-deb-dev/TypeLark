@@ -1,4 +1,4 @@
-//! The parts of NotchType that don't draw anything.
+//! The parts of TypeLark that don't draw anything.
 
 pub mod config;
 pub mod placeholders;

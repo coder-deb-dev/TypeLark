@@ -7,7 +7,7 @@ mod platform;
 slint::include_modules!();
 
 fn main() -> Result<(), slint::PlatformError> {
-    let dir = notchtype::config::data_dir();
+    let dir = typelark::config::data_dir();
     let _ = std::fs::create_dir_all(&dir);
     // Holding this lock means "already running". Windows and macOS release it
     // by themselves if the app crashes.

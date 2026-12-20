@@ -23,7 +23,7 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          cp target/release/notchtype.exe dist/NotchType-Windows.exe
+          cp target/release/typelark.exe dist/TypeLark-Windows.exe
           cp LICENSE dist/LICENSE.txt
           python tools/third_party.py dist/THIRD-PARTY-LICENSES.txt
       - uses: actions/upload-artifact@v7
@@ -44,16 +44,16 @@ jobs:
           cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
       - name: Make the app
         run: |
-          APP=stage/NotchType.app/Contents
-          mkdir -p "$APP/MacOS" "$APP/Resources" NotchType.iconset dist
-          lipo -create -output "$APP/MacOS/notchtype" target/{aarch64,x86_64}-apple-darwin/release/notchtype
+          APP=stage/TypeLark.app/Contents
+          mkdir -p "$APP/MacOS" "$APP/Resources" TypeLark.iconset dist
+          lipo -create -output "$APP/MacOS/typelark" target/{aarch64,x86_64}-apple-darwin/release/typelark
           VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           sed "s/VERSION/$VERSION/" packaging/Info.plist > "$APP/Info.plist"
           for size in 16 32 128 256 512; do
-            sips -s format png -z $size $size NotchType.png --out NotchType.iconset/icon_${size}x${size}.png
-            sips -s format png -z $((size * 2)) $((size * 2)) NotchType.png --out NotchType.iconset/icon_${size}x${size}@2x.png
+            sips -s format png -z $size $size TypeLark.png --out TypeLark.iconset/icon_${size}x${size}.png
+            sips -s format png -z $((size * 2)) $((size * 2)) TypeLark.png --out TypeLark.iconset/icon_${size}x${size}@2x.png
           done
-          iconutil -c icns NotchType.iconset -o "$APP/Resources/NotchType.icns"
+          iconutil -c icns TypeLark.iconset -o "$APP/Resources/TypeLark.icns"
           cp LICENSE "$APP/Resources/"
           python3 tools/third_party.py "$APP/Resources/THIRD-PARTY-LICENSES.txt"
       - name: Sign the app
@@ -72,11 +72,11 @@ jobs:
             security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -t cert -f pkcs12 -k "$KEYCHAIN" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KEYCHAIN" > /dev/null
             security list-keychain -d user -s "$KEYCHAIN"
-            codesign --force --options runtime --timestamp --sign "$IDENTITY" stage/NotchType.app
+            codesign --force --options runtime --timestamp --sign "$IDENTITY" stage/TypeLark.app
           else
-            codesign --force --sign - stage/NotchType.app
+            codesign --force --sign - stage/TypeLark.app
           fi
-          codesign --verify --strict --verbose=2 stage/NotchType.app
+          codesign --verify --strict --verbose=2 stage/TypeLark.app
       - name: Package
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -84,10 +84,10 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           ln -s /Applications stage/Applications
-          hdiutil create -volname NotchType -srcfolder stage -ov -format UDZO dist/NotchType-macOS.dmg
+          hdiutil create -volname TypeLark -srcfolder stage -ov -format UDZO dist/TypeLark-macOS.dmg
           if [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ]; then
-            xcrun notarytool submit dist/NotchType-macOS.dmg --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
-            xcrun stapler staple dist/NotchType-macOS.dmg
+            xcrun notarytool submit dist/TypeLark-macOS.dmg --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
+            xcrun stapler staple dist/TypeLark-macOS.dmg
           fi
       - uses: actions/upload-artifact@v7
         with:
@@ -107,8 +107,8 @@ jobs:
       - name: Make the checksum file
         working-directory: files
         run: |
-          test -f NotchType-Windows.exe
-          test -f NotchType-macOS.dmg
+          test -f TypeLark-Windows.exe
+          test -f TypeLark-macOS.dmg
           sha256sum * | tee "$RUNNER_TEMP/SHA256SUMS.txt"
           mv "$RUNNER_TEMP/SHA256SUMS.txt" .
           sha256sum --check SHA256SUMS.txt
@@ -116,4 +116,4 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "NotchType $GITHUB_REF_NAME"
+        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "TypeLark $GITHUB_REF_NAME"

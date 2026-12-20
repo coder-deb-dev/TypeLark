@@ -1,4 +1,4 @@
-"""Collects the license texts of every library built into NotchType.
+"""Collects the license texts of every library built into TypeLark.
 
 Usage: python tools/third_party.py THIRD-PARTY-LICENSES.txt
 
@@ -43,7 +43,7 @@ def license_files(package):
     if not files:
         files = [f for d in found if d.is_dir() for f in sorted(d.iterdir()) if f.is_file()]
     if SLINT in (package["license"] or ""):
-        # Slint offers a choice of licenses. This is the one NotchType uses.
+        # Slint offers a choice of licenses. This is the one TypeLark uses.
         files = [f for f in files if f.name.startswith(SLINT)]
     return files
 
@@ -53,7 +53,7 @@ for target in TARGETS:
     command = ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target]
     meta = json.loads(subprocess.check_output(command))
     used = {node["id"] for node in meta["resolve"]["nodes"]}
-    packages.update({p["id"]: p for p in meta["packages"] if p["id"] in used and p["name"] != "notchtype"})
+    packages.update({p["id"]: p for p in meta["packages"] if p["id"] in used and p["name"] != "typelark"})
 packages = sorted(packages.values(), key=lambda p: (p["name"], p["version"]))
 
 standard = {"MIT": MIT}
@@ -85,7 +85,7 @@ if missing:
     sys.exit("No license text found for:\n" + "\n".join(missing))
 
 with open(sys.argv[1], "w", encoding="utf-8") as out:
-    out.write("NotchType uses the libraries below. Slint is used under its Royalty-free license.\n")
+    out.write("TypeLark uses the libraries below. Slint is used under its Royalty-free license.\n")
     out.write("It also contains the Rust standard library (MIT OR Apache-2.0), by the Rust project contributors.\n")
     for body, labels in texts.items():
         out.write("\n" + "=" * 78 + "\n" + "\n".join(labels) + "\n\n" + body + "\n")

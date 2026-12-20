@@ -1,9 +1,9 @@
 use super::Front;
-use notchtype::config::app_key;
-use notchtype::plan::Key;
-use notchtype::typer::Keyboard;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ptr::{null, null_mut};
+use typelark::config::app_key;
+use typelark::plan::Key;
+use typelark::typer::Keyboard;
 use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
@@ -124,7 +124,7 @@ pub fn focus(id: isize) {
     unsafe { SetForegroundWindow(id as HWND) };
 }
 
-/// The window library asks Windows for every raw mouse movement. NotchType has
+/// The window library asks Windows for every raw mouse movement. TypeLark has
 /// no use for them, and they cost processor time whenever the mouse moves.
 pub fn ignore_raw_input() {
     let device = |usage| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_REMOVE, hwndTarget: null_mut() };
@@ -147,7 +147,7 @@ pub fn place(_window: &slint::Window, id: isize, x: f32, y: f32, w: f32, h: f32)
 
 /// Called when the app is already running: brings that copy to the front.
 pub fn show_running_copy() {
-    let title: Vec<u16> = "NotchType\0".encode_utf16().collect();
+    let title: Vec<u16> = "TypeLark\0".encode_utf16().collect();
     unsafe {
         let window = FindWindowW(null(), title.as_ptr());
         if !window.is_null() {

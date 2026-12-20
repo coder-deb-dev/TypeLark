@@ -4,17 +4,17 @@
 use crate::platform::{self, SystemKeyboard};
 use crate::{NotchWindow, PluginRow, SettingsWindow, Theme};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
-use notchtype::config::{Config, Profile};
-use notchtype::plugins::{self, Plugin, Runner, Status};
-use notchtype::shortcut::{self, Held};
-use notchtype::typer::{self, Event, StopFlag};
-use notchtype::{placeholders, plan};
 use slint::{CloseRequestResponse, ComponentHandle, Global, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use typelark::config::{Config, Profile};
+use typelark::plugins::{self, Plugin, Runner, Status};
+use typelark::shortcut::{self, Held};
+use typelark::typer::{self, Event, StopFlag};
+use typelark::{placeholders, plan};
 
 const THEMES: [&str; 4] = ["Midnight", "Paper", "Ocean", "Forest"];
 const PILL: (f32, f32) = (180.0, 32.0);
@@ -24,7 +24,7 @@ const CHOOSE_WINDOW: Duration = Duration::from_secs(15);
 /// How long after opening the Mac settings to suggest a fix.
 const PERMISSION_PATIENCE: Duration = Duration::from_secs(40);
 const GROW: Duration = Duration::from_millis(170);
-const IDLE: &str = "NotchType";
+const IDLE: &str = "TypeLark";
 const WELCOME_PAGE: i32 = 5;
 
 thread_local! {
@@ -181,7 +181,7 @@ impl App {
             self.announce("Shortcuts don't work right now. Click the notch instead", true);
         } else if self._tray.is_none() {
             let key = shortcut::label(&self.config.start_hotkey);
-            self.announce(&format!("NotchType's icon could not be shown. Press {key} to open it"), true);
+            self.announce(&format!("TypeLark's icon could not be shown. Press {key} to open it"), true);
         }
 
         if !self.config.welcomed {
@@ -375,7 +375,7 @@ impl App {
         }
         if !platform::can_type() {
             self.open_settings(WELCOME_PAGE);
-            return self.announce("NotchType needs your permission first. See its window", true);
+            return self.announce("TypeLark needs your permission first. See its window", true);
         }
         self.status_timer.stop();
         self.show_notch();
@@ -412,7 +412,7 @@ impl App {
             return;
         }
         match platform::front() {
-            Some(f) if f.blocked => self.finish("That app runs as administrator, so Windows won't let NotchType type in it.", true),
+            Some(f) if f.blocked => self.finish("That app runs as administrator, so Windows won't let TypeLark type in it.", true),
             Some(f) if self.run.as_ref().is_some_and(|r| f.accepts_typing(self.is_notch(&f), r.practice)) => self.launch(f),
             _ => {
                 // Giving up matters: otherwise a click much later would start the typing.
@@ -674,7 +674,7 @@ impl App {
             });
         });
         s.on_practice(|| {
-            with(|a| a.begin("Hello! This is NotchType typing for you, with small pauses and the odd typo that gets fixed.".into(), true))
+            with(|a| a.begin("Hello! This is TypeLark typing for you, with small pauses and the odd typo that gets fixed.".into(), true))
         });
         s.on_finish_welcome(close_settings);
         s.window().on_close_requested(|| {
@@ -821,7 +821,7 @@ impl App {
                 } else if a.permission_asked.is_some_and(|t| t.elapsed() > PERMISSION_PATIENCE) {
                     // After an update, macOS can show the switch as on for the old copy only.
                     a.permission_asked = None;
-                    a.announce("Still off? Remove NotchType from the list, then add it again", true);
+                    a.announce("Still off? Remove TypeLark from the list, then add it again", true);
                 }
             })
         });
@@ -861,7 +861,7 @@ fn close_settings() {
 
 fn make_tray() -> Option<TrayIcon> {
     let menu = Menu::new();
-    let open = MenuItem::with_id("open", "Open NotchType", true, None);
+    let open = MenuItem::with_id("open", "Open TypeLark", true, None);
     let settings = MenuItem::with_id("settings", "Settings", true, None);
     let quit = MenuItem::with_id("quit", "Quit", true, None);
     menu.append_items(&[&open, &settings, &quit]).ok()?;
@@ -880,7 +880,7 @@ fn make_tray() -> Option<TrayIcon> {
     TrayIconBuilder::new()
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
-        .with_tooltip("NotchType")
+        .with_tooltip("TypeLark")
         .with_icon(Icon::from_rgba(draw_icon(), ICON as u32, ICON as u32).ok()?)
         .build()
         .ok()

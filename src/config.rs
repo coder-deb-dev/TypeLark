@@ -168,7 +168,7 @@ impl Config {
 pub fn data_dir() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
     // Lets tests and portable copies keep their settings somewhere else.
-    if let Some(dir) = var("NOTCHTYPE_DIR") {
+    if let Some(dir) = var("TYPELARK_DIR") {
         return dir;
     }
     let base = if cfg!(target_os = "windows") {
@@ -178,12 +178,12 @@ pub fn data_dir() -> PathBuf {
     } else {
         var("HOME").map(|h| h.join(".local/share"))
     };
-    base.unwrap_or_else(std::env::temp_dir).join("NotchType")
+    base.unwrap_or_else(std::env::temp_dir).join("TypeLark")
 }
 
 #[cfg(test)]
 pub fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("notchtype-test-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("typelark-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
