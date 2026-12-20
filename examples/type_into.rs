@@ -23,7 +23,7 @@ fn main() {
         ..Default::default()
     };
     let steps = plan::build(&text, &options, &mut fastrand::Rng::new(), |_, _| 0.0);
-    let stop = typer::StopFlag::default();
+    let stop = typer::Controls::default();
     let limit = stop.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(40));

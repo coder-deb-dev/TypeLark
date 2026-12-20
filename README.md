@@ -16,7 +16,8 @@ This is a rewrite in Rust of the original [NotchType by ShawonPaul7](https://git
 ## Features
 
 - **The notch.** Click it, paste your text, press `F8`, and click where the text should go. Press `Esc` to stop before the next letter.
-- **Your own shortcuts.** Change both keys in Settings. `Esc` is only taken while TypeLark is typing.
+- **Your own shortcuts.** Change every key in Settings. `Esc` and `F9` are only taken while TypeLark is typing.
+- **You stay in control.** While it types, the notch shows the time left, a **Pause** button (or press `F9`) and **Finish now**, which types the rest at top speed.
 - **Settings for each app.** Type slowly with the odd corrected typo in a chat app, and fast without any in a code editor.
 - **Pauses by itself** when you switch windows or hold Ctrl, Alt, Shift or the Windows key, and continues when you come back.
 - **Code editor mode** for editors that indent new lines by themselves, and **virtual machine mode** for windows that only understand real key codes.
@@ -34,6 +35,8 @@ Get the latest version from the [Releases page](../../releases).
 **macOS (experimental):** this version passes its automatic tests on a Mac, but nobody has used it on one yet. If you try it, [this checklist](docs/MAC-TEST-CHECKLIST.md) shows what to look for. Open `TypeLark-macOS.dmg` and drag TypeLark to Applications. If your Mac refuses to open it, go to **System Settings > Privacy & Security** and choose **Open Anyway**. The welcome guide then helps you switch on **Accessibility**, which macOS requires for any app that types. Input Monitoring is no longer needed.
 
 To remove it, delete the program and its settings folder: `%APPDATA%\TypeLark` on Windows, `~/Library/Application Support/TypeLark` on a Mac.
+
+[The guide](docs/GUIDE.md) explains every feature in more detail.
 
 ## Compared with the original
 

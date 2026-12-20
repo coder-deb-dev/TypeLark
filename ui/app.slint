@@ -1,5 +1,5 @@
 import { AboutSlint } from "std-widgets.slint";
-import { Theme, Label, Hint, Heading, Button, Toggle, Slider, Editor } from "widgets.slint";
+import { Theme, Label, Hint, Heading, Button, Toggle, Slider, Editor, PillButton } from "widgets.slint";
 export { Theme }
 
 export component NotchWindow inherits Window {
@@ -19,6 +19,12 @@ export component NotchWindow inherits Window {
     // True while counting down, typing or paused.
     in property <bool> busy;
     in property <float> progress;
+    // True once the first key is due, so there is something to pause or finish.
+    in property <bool> typing;
+    in property <bool> paused;
+    in property <bool> finishing;
+    callback pause();
+    callback finish-now();
     in property <string> status: "TypeLark";
     in property <string> message;
     in property <bool> problem;
@@ -63,6 +69,14 @@ export component NotchWindow inherits Window {
                     }
                 }
                 Label { text: root.status; font-size: 12px; }
+                if root.typing: VerticalLayout {
+                    alignment: center;
+                    PillButton { text: root.paused ? "Resume" : "Pause"; clicked => { root.pause(); } }
+                }
+                if root.typing && !root.finishing: VerticalLayout {
+                    alignment: center;
+                    PillButton { text: "Finish now"; clicked => { root.finish-now(); } }
+                }
             }
             if root.busy: Rectangle {
                 x: 0;
@@ -165,6 +179,9 @@ component ShortcutRow inherits Rectangle {
     in property <string> hint;
     in property <string> shortcut;
     in property <bool> listening;
+    // Shows a button that removes the shortcut.
+    in property <bool> removable;
+    callback remove();
     callback listen();
     callback pressed(KeyEvent);
     callback cancel();
@@ -176,6 +193,11 @@ component ShortcutRow inherits Rectangle {
             alignment: center;
             Label { text: root.text; }
             Hint { text: root.hint; }
+        }
+        if root.removable && !root.listening: VerticalLayout {
+            horizontal-stretch: 0;
+            alignment: center;
+            Button { text: "Remove"; quiet: true; clicked => { root.remove(); } }
         }
         scope := FocusScope {
             width: 170px;
@@ -235,10 +257,12 @@ export component SettingsWindow inherits Window {
 
     in property <string> start-key;
     in property <string> stop-key;
-    // 0 nothing, 1 start, 2 stop
+    in property <string> pause-key;
+    // 0 nothing, 1 start, 2 stop, 3 pause
     in property <int> listening;
     in property <string> shortcut-message;
     callback listen(int);
+    callback remove-shortcut(int);
     callback key(KeyEvent);
 
     in property <[PluginRow]> plugins;
@@ -319,7 +343,7 @@ export component SettingsWindow inherits Window {
 
         if root.page == 1: Page {
             title: "Shortcuts";
-            intro: "These work in every app. The stop shortcut is only taken while TypeLark is typing, so the key keeps its normal job the rest of the time.";
+            intro: "These work in every app. The stop and pause shortcuts are only taken while TypeLark is typing, so those keys keep their normal job the rest of the time.";
             ShortcutRow {
                 text: "Start typing";
                 hint: "Press it again to stop.";
@@ -336,6 +360,17 @@ export component SettingsWindow inherits Window {
                 listening: root.listening == 2;
                 listen => { root.listen(2); }
                 cancel => { root.listen(0); }
+                pressed(e) => { root.key(e); }
+            }
+            ShortcutRow {
+                text: "Pause and continue";
+                hint: "Only taken while typing. The notch has a button for it too.";
+                shortcut: root.pause-key;
+                removable: root.pause-key != "None";
+                listening: root.listening == 3;
+                listen => { root.listen(3); }
+                cancel => { root.listen(0); }
+                remove => { root.remove-shortcut(3); }
                 pressed(e) => { root.key(e); }
             }
             if root.shortcut-message != "": Hint { text: root.shortcut-message; color: Theme.accent; }

@@ -12,12 +12,14 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use typelark::config::{Config, Profile};
 use typelark::plugins::{self, Plugin, Runner, Status};
-use typelark::shortcut::{self, Held};
-use typelark::typer::{self, Event, StopFlag};
+use typelark::shortcut::{self, Held, Slot};
+use typelark::typer::{self, Controls, Event};
 use typelark::{placeholders, plan};
 
 const THEMES: [&str; 4] = ["Midnight", "Paper", "Ocean", "Forest"];
 const PILL: (f32, f32) = (180.0, 32.0);
+/// Room for the Pause and Finish buttons.
+const PILL_BUTTONS: f32 = 160.0;
 const PANEL: (f32, f32) = (600.0, 250.0);
 /// How long to wait for the user to click into a window after the countdown.
 const CHOOSE_WINDOW: Duration = Duration::from_secs(15);
@@ -46,7 +48,9 @@ fn post(f: impl FnOnce(&mut App) + Send + 'static) {
 }
 
 struct Run {
-    stop: StopFlag,
+    controls: Controls,
+    percent: u8,
+    time_left: u32,
     text: String,
     seconds_left: u32,
     /// When the countdown ended without another window in front.
@@ -70,8 +74,10 @@ pub struct App {
     plugins: Vec<Plugin>,
     listening: i32,
     hotkeys: Option<GlobalHotKeyManager>,
-    start_key: Option<HotKey>,
-    stop_key: Option<HotKey>,
+    /// Taken from other apps the whole time.
+    keys: Vec<(Slot, HotKey)>,
+    /// Only taken during a run.
+    run_keys: Vec<(Slot, HotKey)>,
     _tray: Option<TrayIcon>,
     run: Option<Run>,
     size: (f32, f32),
@@ -95,6 +101,8 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     notch.set_open_width(PANEL.0);
     notch.set_open_height(PANEL.1 + platform::TOP_INSET);
     notch.on_pill_clicked(|| with(App::pill_clicked));
+    notch.on_pause(|| with(App::toggle_pause));
+    notch.on_finish_now(|| with(App::finish_now));
     notch.on_collapse(|| with(App::close_panel));
     notch.on_start(|| with(App::start_from_notch));
     notch.on_settings(|| with(|a| a.open_settings(0)));
@@ -119,8 +127,8 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
         plugins: Vec::new(),
         listening: 0,
         hotkeys: None,
-        start_key: None,
-        stop_key: None,
+        keys: Vec::new(),
+        run_keys: Vec::new(),
         _tray: None,
         run: None,
         size: PILL,
@@ -146,7 +154,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
 pub fn shut_down() {
     with(|a| {
         if let Some(run) = &a.run {
-            run.stop.stop();
+            run.controls.stop();
         }
         let _ = a.config.save(&a.dir);
     });
@@ -173,7 +181,7 @@ impl App {
             }
         }));
         self.hotkeys = GlobalHotKeyManager::new().ok();
-        self.register_start_key();
+        self.register_keys();
         self._tray = make_tray();
         if let Some(problem) = platform::location_problem() {
             self.announce(problem, true);
@@ -233,7 +241,8 @@ impl App {
     fn set_status(&mut self, text: &str) {
         self.notch.set_status(text.into());
         if !self.notch.get_expanded() {
-            let wanted = (text.chars().count() as f32 * 6.6 + 48.0).clamp(PILL.0, 460.0);
+            let buttons = if self.notch.get_typing() { PILL_BUTTONS } else { 0.0 };
+            let wanted = (text.chars().count() as f32 * 6.6 + 48.0).clamp(PILL.0, 460.0) + buttons;
             // Ignore tiny changes so the pill doesn't wobble while counting.
             if (wanted - self.size.0).abs() > 12.0 || self.size.1 != PILL.1 {
                 self.resize((wanted, PILL.1));
@@ -340,8 +349,7 @@ impl App {
             "You can use {{date}}, {{time}}, {{day}}, {{clipboard}} and {{rand4}} in your text.".to_string()
         } else {
             let secs = (count as f32 * self.config.default_profile.typing.base_ms() / 1000.0).ceil() as u32;
-            let time = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
-            format!("{count} character{}, about {time}", if count == 1 { "" } else { "s" })
+            format!("{count} character{}, about {}", if count == 1 { "" } else { "s" }, plan::time_text(secs))
         };
         self.notch.set_problem(false);
         self.notch.set_message(message.into());
@@ -350,11 +358,12 @@ impl App {
     // ---- Typing ----------------------------------------------------------
 
     fn hotkey(&mut self, id: u32) {
-        let is = |k: &Option<HotKey>| k.is_some_and(|k| k.id() == id);
-        if is(&self.stop_key) || (is(&self.start_key) && self.run.is_some()) {
-            self.stop();
-        } else if is(&self.start_key) {
-            self.start_from_notch();
+        let Some((slot, _)) = self.run_keys.iter().chain(&self.keys).find(|(_, k)| k.id() == id) else { return };
+        match slot {
+            Slot::Stop => self.stop(),
+            Slot::Start if self.run.is_some() => self.stop(),
+            Slot::Start => self.start_from_notch(),
+            Slot::Pause => self.toggle_pause(),
         }
     }
 
@@ -383,7 +392,9 @@ impl App {
         self.notch.set_progress(0.0);
         self.notch.set_busy(true);
         self.run = Some(Run {
-            stop: StopFlag::default(),
+            controls: Controls::default(),
+            percent: 0,
+            time_left: 0,
             text,
             seconds_left: self.config.start_delay,
             waiting_since: None,
@@ -394,10 +405,8 @@ impl App {
         if self.notch.get_expanded() {
             self.close_panel();
         }
-        self.stop_key = self.config.stop_hotkey.parse::<HotKey>().ok().filter(|k| Some(*k) != self.start_key);
-        if let (Some(m), Some(k)) = (&self.hotkeys, self.stop_key) {
-            self.stop_key_taken = m.register(k).is_err();
-        }
+        let failed = self.take_keys(false);
+        self.stop_key_taken = failed.contains(&Slot::Stop);
         self.tick();
     }
 
@@ -431,10 +440,13 @@ impl App {
         let profile = self.config.profile_for(&front.app).clone();
         run.app = Some(front.app.clone());
         run.target = front.id;
-        let (stop, text) = (run.stop.clone(), std::mem::take(&mut run.text));
+        let (controls, text) = (run.controls.clone(), std::mem::take(&mut run.text));
         let (config, dir) = (self.config.clone(), self.dir.clone());
         let nameless = front.app.is_empty() && !config.app_profiles.is_empty();
-        self.set_status(&self.with_stop_help("Typing 0%".into()));
+        self.notch.set_paused(false);
+        self.notch.set_finishing(false);
+        self.notch.set_typing(true);
+        self.show_progress();
         std::thread::spawn(move || {
             let mut rng = fastrand::Rng::new();
             let clipboard = if placeholders::wants_clipboard(&text) {
@@ -455,7 +467,7 @@ impl App {
                 .or_else(|| platform::typing_note(&text, profile.typing.vm_keys))
                 .or_else(|| nameless.then(|| "Done with your usual settings: this app has no name".into()));
             let mut keyboard = SystemKeyboard::new(front.id, profile.typing.vm_keys);
-            typer::run(&steps, &mut keyboard, &stop, |event| {
+            typer::run(&steps, &mut keyboard, &controls, |event| {
                 let problem = problem.clone();
                 post(move |a| a.typing_event(event, problem));
             });
@@ -469,16 +481,60 @@ impl App {
         match event {
             Event::Progress(p) => {
                 self.notch.set_progress(p as f32 / 100.0);
-                self.set_status(&self.with_stop_help(format!("Typing {p}%")));
+                if let Some(run) = &mut self.run {
+                    run.percent = p;
+                }
+                self.show_progress();
+            }
+            Event::TimeLeft(seconds) => {
+                if let Some(run) = &mut self.run {
+                    run.time_left = seconds;
+                }
+                self.show_progress();
             }
             Event::Paused => self.explain_pause(),
-            Event::Resumed => self.set_status("Typing"),
+            Event::Held | Event::Resumed => self.show_progress(),
             Event::Finished => match problem {
                 Some(p) => self.finish(&p, true),
                 None => self.finish("Done", false),
             },
             Event::Stopped => self.finish("Stopped", false),
             Event::Failed(message) => self.finish(&message, true),
+        }
+    }
+
+    /// "Typing 45%, 12 s left"
+    fn show_progress(&mut self) {
+        let Some(run) = &self.run else { return };
+        let paused = run.controls.is_paused();
+        let time = plan::time_text(run.time_left);
+        let status =
+            if paused { format!("Paused at {}%, {time} left", run.percent) } else { format!("Typing {}%, {time} left", run.percent) };
+        self.notch.set_paused(paused);
+        self.set_status(&self.with_stop_help(status));
+    }
+
+    fn toggle_pause(&mut self) {
+        let Some(run) = self.run.as_ref().filter(|r| r.app.is_some()) else { return };
+        run.controls.pause(!run.controls.is_paused());
+        self.notch.set_paused(run.controls.is_paused());
+        self.return_to_target();
+    }
+
+    fn finish_now(&mut self) {
+        let Some(run) = self.run.as_ref().filter(|r| r.app.is_some()) else { return };
+        run.controls.finish_now();
+        self.notch.set_paused(false);
+        self.notch.set_finishing(true);
+        self.return_to_target();
+    }
+
+    /// Clicking the notch brings TypeLark forward on a Mac, which would pause the typing.
+    fn return_to_target(&self) {
+        if let Some(run) = &self.run
+            && platform::front().is_some_and(|f| self.is_notch(&f))
+        {
+            platform::focus(run.target);
         }
     }
 
@@ -501,7 +557,7 @@ impl App {
 
     fn stop(&mut self) {
         let Some(run) = &self.run else { return };
-        run.stop.stop();
+        run.controls.stop();
         // Once the thread runs, it reports back when it has really stopped.
         if run.app.is_none() {
             self.finish("Stopped", false);
@@ -512,43 +568,63 @@ impl App {
         self.run = None;
         self.stop_key_taken = false;
         self.run_timer.stop();
-        if let (Some(m), Some(k)) = (&self.hotkeys, self.stop_key.take()) {
-            let _ = m.unregister(k);
-        }
+        let keys = std::mem::take(&mut self.run_keys);
+        self.release(keys);
+        self.notch.set_typing(false);
         self.notch.set_busy(false);
         self.announce(message, problem);
     }
 
     // ---- Shortcuts -------------------------------------------------------
 
-    fn register_start_key(&mut self) {
-        self.unregister_start_key();
-        self.notch.set_start_key(shortcut::label(&self.config.start_hotkey).into());
-        let Some(manager) = &self.hotkeys else { return };
-        let key = self.config.start_hotkey.parse::<HotKey>().ok();
-        match key.filter(|k| manager.register(*k).is_ok()) {
-            Some(k) => self.start_key = Some(k),
-            None => {
-                let message =
-                    format!("Another app uses {}. Choose a different shortcut in Settings.", shortcut::label(&self.config.start_hotkey));
-                self.announce(&message, true);
+    /// Takes the shortcuts that are always on, or the ones for a run. Returns those that failed.
+    fn take_keys(&mut self, always_on: bool) -> Vec<Slot> {
+        let Some(manager) = &self.hotkeys else { return Vec::new() };
+        let (mut taken, mut failed) = (Vec::new(), Vec::new());
+        for (slot, text) in self.config.shortcuts().into_iter().filter(|(s, _)| s.always_on() == always_on) {
+            match text.parse::<HotKey>().ok().filter(|k| manager.register(*k).is_ok()) {
+                Some(key) => taken.push((slot, key)),
+                None => failed.push(slot),
+            }
+        }
+        if always_on {
+            self.keys = taken
+        } else {
+            self.run_keys = taken
+        }
+        failed
+    }
+
+    fn release(&self, keys: Vec<(Slot, HotKey)>) {
+        if let Some(m) = &self.hotkeys {
+            for (_, key) in keys {
+                let _ = m.unregister(key);
             }
         }
     }
 
-    fn unregister_start_key(&mut self) {
-        if let (Some(m), Some(k)) = (&self.hotkeys, self.start_key.take()) {
-            let _ = m.unregister(k);
+    fn register_keys(&mut self) {
+        self.unregister_keys();
+        self.notch.set_start_key(shortcut::label(&self.config.start_hotkey).into());
+        let failed = self.take_keys(true);
+        let key = self.config.shortcuts().into_iter().find(|(s, _)| failed.contains(s)).map(|(_, key)| shortcut::label(key));
+        if let Some(key) = key {
+            self.announce(&format!("Another app uses {key}. Choose a different shortcut in Settings."), true);
         }
+    }
+
+    fn unregister_keys(&mut self) {
+        let keys = std::mem::take(&mut self.keys);
+        self.release(keys);
     }
 
     fn listen(&mut self, which: i32) {
         self.listening = which;
         if which > 0 {
-            self.unregister_start_key();
+            self.unregister_keys();
             self.shortcut_message("");
         } else {
-            self.register_start_key();
+            self.register_keys();
         }
         self.fill_shortcuts();
     }
@@ -565,24 +641,27 @@ impl App {
             Ok(None) => return,
             Err(message) => return self.shortcut_message(message),
         };
-        let start = self.listening == 1;
-        let other = if start { &self.config.stop_hotkey } else { &self.config.start_hotkey };
-        if chosen == *other {
-            return self.shortcut_message("That is already your other shortcut.");
+        let Some(slot) = slot(self.listening) else { return };
+        if let Some(problem) = self.config.conflict(slot, &chosen) {
+            return self.shortcut_message(&problem);
         }
-        if start && matches!(chosen.as_str(), "Escape" | "Home" | "End" | "PageUp" | "PageDown") {
-            return self.shortcut_message("Other apps need that key. Try F1 to F12, or add Ctrl or Alt.");
+        if let Some(problem) = shortcut::unsuitable(slot, &chosen) {
+            return self.shortcut_message(problem);
         }
         let free =
             chosen.parse::<HotKey>().is_ok_and(|k| self.hotkeys.as_ref().is_none_or(|m| m.register(k).is_ok() && m.unregister(k).is_ok()));
         if !free {
             return self.shortcut_message(&format!("Another app already uses {}. Try a different one.", shortcut::label(&chosen)));
         }
-        if start {
-            self.config.start_hotkey = chosen;
-        } else {
-            self.config.stop_hotkey = chosen;
-        }
+        self.config.set_shortcut(slot, chosen);
+        self.shortcut_message("");
+        self.listen(0);
+        self.save_soon();
+    }
+
+    fn remove_shortcut(&mut self, which: i32) {
+        let Some(slot) = slot(which) else { return };
+        self.config.set_shortcut(slot, String::new());
         self.shortcut_message("");
         self.listen(0);
         self.save_soon();
@@ -632,6 +711,7 @@ impl App {
             })
         });
         s.on_listen(|which| with(|a| a.listen(which)));
+        s.on_remove_shortcut(|which| with(|a| a.remove_shortcut(which)));
         s.on_key(|e| {
             // On a Mac, Slint reports Command as "control" and Control as "meta".
             let mac = cfg!(target_os = "macos");
@@ -742,6 +822,7 @@ impl App {
         let label = |key: &str| SharedString::from(shortcut::label_with_help(key, cfg!(target_os = "macos")));
         s.set_start_key(label(&self.config.start_hotkey));
         s.set_stop_key(label(&self.config.stop_hotkey));
+        s.set_pause_key(label(&self.config.pause_hotkey));
         s.set_start_delay(self.config.start_delay as i32);
         s.set_listening(self.listening);
     }
@@ -836,6 +917,16 @@ impl App {
                 }
             })
         });
+    }
+}
+
+/// The numbers the settings window uses for each shortcut.
+fn slot(number: i32) -> Option<Slot> {
+    match number {
+        1 => Some(Slot::Start),
+        2 => Some(Slot::Stop),
+        3 => Some(Slot::Pause),
+        _ => None,
     }
 }
 

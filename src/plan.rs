@@ -9,6 +9,9 @@ pub const MIN_WPM: u32 = 20;
 pub const MAX_WPM: u32 = 600;
 pub const MAX_ERROR_RATE: u32 = 15;
 
+/// The speed of "Finish now": the fastest the app types.
+pub const FINISH_WPM: u32 = MAX_WPM;
+
 /// Editors need a moment to add their own indentation after Enter.
 const ENTER_SETTLE_MS: f32 = 40.0;
 const INDENT_SPACE_MS: f32 = 4.0;
@@ -30,6 +33,13 @@ pub struct Step {
     pub counts: bool,
     /// Fixed waits are not scaled to hit the target speed.
     fixed: bool,
+}
+
+impl Step {
+    /// A wrong letter typed on purpose. The next step is the Backspace that removes it.
+    pub fn is_mistake(&self) -> bool {
+        matches!(self.key, Key::Char(_)) && !self.counts
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -243,6 +253,24 @@ fn scale_to_speed(steps: &mut [Step], base: f32) {
     }
 }
 
+/// The pause after a step once the user pressed "Finish now". Waits that an
+/// editor needs to keep up are kept, or lines would come out wrong.
+pub fn finish_ms(steps: &[Step], i: usize) -> f32 {
+    let step = &steps[i];
+    let settles = step.key == Key::Enter && steps.get(i + 1).is_some_and(|s| s.key == Key::ClearIndent);
+    let shortest = if settles { ENTER_SETTLE_MS } else { 60_000.0 / (FINISH_WPM as f32 * 5.0) };
+    match () {
+        _ if step.fixed => step.wait_ms,
+        _ if step.is_mistake() || step.key == Key::Backspace => 0.0,
+        _ => step.wait_ms.min(shortest),
+    }
+}
+
+/// "45 s" or "1 min 10 s"
+pub fn time_text(seconds: u32) -> String {
+    if seconds < 60 { format!("{seconds} s") } else { format!("{} min {} s", seconds / 60, seconds % 60) }
+}
+
 /// Alternates between the normal speed and a slightly faster one.
 fn boost(steps: &mut [Step], opts: &TypingOptions) {
     let period = opts.boost_every_secs as f32 * 1000.0;
@@ -360,6 +388,25 @@ mod tests {
                 assert!(steps.iter().all(|s| s.wait_ms.is_finite() && s.wait_ms >= 0.0), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn finishing_is_fast_but_keeps_the_waits_editors_need() {
+        let steps = plan(CODE, &TypingOptions { wpm: 40, code_mode: true, error_rate: MAX_ERROR_RATE, ..Default::default() });
+        for (i, s) in steps.iter().enumerate() {
+            let ms = finish_ms(&steps, i);
+            assert!(ms <= s.wait_ms, "never slower than before");
+            match s.key {
+                Key::Enter => assert_eq!(ms, ENTER_SETTLE_MS),
+                Key::ClearIndent => assert_eq!(ms, s.wait_ms),
+                _ => assert!(ms <= 20.0),
+            }
+        }
+    }
+
+    #[test]
+    fn times_are_readable() {
+        assert_eq!((time_text(0), time_text(59), time_text(70)), ("0 s".into(), "59 s".into(), "1 min 10 s".into()));
     }
 
     #[test]

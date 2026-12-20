@@ -1,6 +1,7 @@
 //! Everything the app remembers, stored as one readable JSON file.
 
 use crate::plan::TypingOptions;
+use crate::shortcut::{self, Slot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,8 @@ pub struct Config {
     pub app_profiles: Vec<Profile>,
     pub start_hotkey: String,
     pub stop_hotkey: String,
+    /// Empty when the user doesn't want one.
+    pub pause_hotkey: String,
     pub start_delay: u32,
     pub theme: String,
     pub animations: bool,
@@ -47,6 +50,7 @@ impl Default for Config {
             app_profiles: Vec::new(),
             start_hotkey: "F8".into(),
             stop_hotkey: "Escape".into(),
+            pause_hotkey: "F9".into(),
             start_delay: 3,
             theme: "Midnight".into(),
             animations: true,
@@ -105,7 +109,36 @@ impl Config {
         }
     }
 
+    /// Every shortcut that is set, the most important first.
+    pub fn shortcuts(&self) -> Vec<(Slot, &str)> {
+        let all = [(Slot::Start, &self.start_hotkey), (Slot::Stop, &self.stop_hotkey), (Slot::Pause, &self.pause_hotkey)];
+        all.into_iter().map(|(slot, key)| (slot, key.as_str())).filter(|(_, key)| !key.is_empty()).collect()
+    }
+
+    pub fn set_shortcut(&mut self, slot: Slot, key: String) {
+        match slot {
+            Slot::Start => self.start_hotkey = key,
+            Slot::Stop => self.stop_hotkey = key,
+            Slot::Pause => self.pause_hotkey = key,
+        }
+    }
+
+    /// Says what already uses `key`, if it isn't `slot` itself.
+    pub fn conflict(&self, slot: Slot, key: &str) -> Option<String> {
+        let (other, _) = self.shortcuts().into_iter().find(|(s, k)| *s != slot && shortcut::same(k, key))?;
+        let job = match other {
+            Slot::Start => "starts typing",
+            Slot::Stop => "stops typing",
+            Slot::Pause => "pauses typing",
+        };
+        Some(format!("{} already {job}. Choose a different shortcut.", shortcut::label(key)))
+    }
+
     fn tidy(mut self) -> Self {
+        // A shortcut added in a new version must not break one the user already chose.
+        if self.conflict(Slot::Pause, &self.pause_hotkey).is_some() {
+            self.pause_hotkey.clear();
+        }
         self.start_delay = self.start_delay.min(MAX_START_DELAY);
         self.default_profile.typing = self.default_profile.typing.clamped();
         for p in &mut self.app_profiles {
@@ -225,6 +258,33 @@ mod tests {
         assert_eq!(Config::load(&dir), Config::default());
         assert!(dir.join("config.broken.json").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn load_text(name: &str, json: &str) -> Config {
+        let dir = temp_dir(name);
+        std::fs::write(dir.join("config.json"), json).unwrap();
+        let c = Config::load(&dir);
+        assert!(!dir.join("config.broken.json").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+        c
+    }
+
+    #[test]
+    fn two_shortcuts_never_share_a_key() {
+        let mut c = Config::default();
+        assert!(c.conflict(Slot::Pause, "F8").unwrap().contains("starts typing"));
+        assert!(c.conflict(Slot::Start, "Escape").unwrap().contains("stops typing"));
+        assert!(c.conflict(Slot::Stop, "F9").unwrap().contains("pauses typing"));
+        assert_eq!(c.conflict(Slot::Pause, "F9"), None, "its own key is fine");
+        c.set_shortcut(Slot::Pause, String::new());
+        assert_eq!(c.conflict(Slot::Stop, "F9"), None);
+    }
+
+    #[test]
+    fn the_new_pause_key_gives_way_to_shortcuts_from_an_older_version() {
+        let c = load_text("old-keys", r#"{"start_hotkey":"F9","stop_hotkey":"Escape","welcomed":true}"#);
+        assert_eq!((c.start_hotkey.as_str(), c.pause_hotkey.as_str(), c.welcomed), ("F9", "", true));
+        assert_eq!(load_text("old-default", r#"{"start_hotkey":"F8"}"#).pause_hotkey, "F9");
     }
 
     #[test]

@@ -1,5 +1,38 @@
 //! Turns a key press from the settings window into a shortcut such as "Ctrl+Alt+T".
 
+use global_hotkey::hotkey::HotKey;
+
+/// What a shortcut does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Slot {
+    Start,
+    Stop,
+    Pause,
+}
+
+impl Slot {
+    /// Whether the key is taken from other apps all the time, or only while typing.
+    pub fn always_on(self) -> bool {
+        !matches!(self, Slot::Stop | Slot::Pause)
+    }
+}
+
+/// True when two saved shortcuts are the same keys, in whatever order they are written.
+pub fn same(a: &str, b: &str) -> bool {
+    let parse = |s: &str| s.parse::<HotKey>().ok();
+    parse(a).is_some_and(|k| Some(k) == parse(b))
+}
+
+/// Explains why a key is a bad choice, even if no other app uses it.
+pub fn unsuitable(slot: Slot, shortcut: &str) -> Option<&'static str> {
+    if same(shortcut, "Shift+Home") {
+        // Code editor mode presses these itself.
+        return Some("TypeLark presses those keys itself. Try a different one.");
+    }
+    (slot.always_on() && matches!(shortcut, "Escape" | "Home" | "End" | "PageUp" | "PageDown"))
+        .then_some("Other apps need that key. Try F1 to F12, or add Ctrl or Alt.")
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct Held {
     pub ctrl: bool,
@@ -43,6 +76,9 @@ pub fn from_key(text: &str, held: Held) -> Result<Option<String>, &'static str> 
 
 /// How a saved shortcut is shown to people.
 pub fn label(shortcut: &str) -> String {
+    if shortcut.is_empty() {
+        return "None".into();
+    }
     let command = if cfg!(target_os = "macos") { "Cmd" } else { "Win" };
     shortcut.replace("Super", command).replace("Escape", "Esc")
 }
@@ -79,6 +115,21 @@ mod tests {
     }
 
     #[test]
+    fn the_same_keys_are_recognised_in_any_order() {
+        assert!(same("Ctrl+Alt+T", "alt+ctrl+t"));
+        assert!(!same("Ctrl+T", "Ctrl+Shift+T"));
+        assert!(!same("", ""), "no shortcut never clashes");
+    }
+
+    #[test]
+    fn keys_other_apps_need_are_refused_unless_only_taken_while_typing() {
+        assert!(unsuitable(Slot::Start, "Escape").is_some());
+        assert!(unsuitable(Slot::Pause, "Escape").is_none());
+        assert!(unsuitable(Slot::Start, "Ctrl+Home").is_none());
+        assert!(unsuitable(Slot::Pause, "Shift+Home").is_some());
+    }
+
+    #[test]
     fn plain_letters_are_refused() {
         assert!(from_key("a", Held::default()).is_err());
         assert!(from_key("a", Held { shift: true, ..Default::default() }).is_err());
@@ -91,7 +142,7 @@ mod tests {
         let special = ['\u{1b}', ' ', '\u{F727}', '\u{F729}', '\u{F72B}', '\u{F72C}', '\u{F72D}', '\u{F730}'];
         for c in ('\u{F704}'..='\u{F71B}').chain('a'..='z').chain('0'..='9').chain(special) {
             let s = from_key(&c.to_string(), held).unwrap().unwrap();
-            assert!(s.parse::<global_hotkey::hotkey::HotKey>().is_ok(), "{s}");
+            assert!(s.parse::<HotKey>().is_ok(), "{s}");
         }
     }
 }

@@ -92,7 +92,19 @@ Café costs €5 — "fun" 😀 done.
 - [ ] TextEdit was in the list:
 - [ ] The new speed was used there, and the normal one in other apps:
 
-## 10. Extra, if you have time
+## 10. Pause and Finish now
+
+1. Start typing a long text into TextEdit at a slow speed.
+2. Press **F9** (or Fn+F9), wait five seconds, and press it again.
+3. Click **Pause** in the notch, then **Resume**.
+4. Click **Finish now**.
+
+- [ ] The notch showed the time left, and it made sense:
+- [ ] F9 paused and continued:
+- [ ] The buttons worked, and typing continued in TextEdit without clicking it again:
+- [ ] Finish now typed the rest quickly, with nothing missing:
+
+## 11. Extra, if you have time
 
 - [ ] In Terminal, with Terminal > Secure Keyboard Entry turned on: does typing work? Do the shortcuts?
 - [ ] With an app in full screen: can you see the notch?
