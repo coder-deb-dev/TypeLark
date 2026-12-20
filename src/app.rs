@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use typelark::config::{Config, Profile};
+use typelark::pending::{Next, Pending};
 use typelark::plugins::{self, Plugin, Runner, Status};
 use typelark::shortcut::{self, Held, Slot};
 use typelark::typer::{self, Controls, Event};
@@ -23,10 +24,14 @@ const PILL_BUTTONS: f32 = 160.0;
 const PANEL: (f32, f32) = (600.0, 250.0);
 /// How long to wait for the user to click into a window after the countdown.
 const CHOOSE_WINDOW: Duration = Duration::from_secs(15);
+/// A second press of the clipboard shortcut only means yes after this long,
+/// so a double press can't answer a question nobody has read.
+const READING_TIME: Duration = Duration::from_secs(1);
 /// How long after opening the Mac settings to suggest a fix.
 const PERMISSION_PATIENCE: Duration = Duration::from_secs(40);
 const GROW: Duration = Duration::from_millis(170);
 const IDLE: &str = "TypeLark";
+const BLOCKED: &str = "That app runs as administrator, so Windows won't let TypeLark type in it.";
 const WELCOME_PAGE: i32 = 5;
 
 thread_local! {
@@ -47,18 +52,28 @@ fn post(f: impl FnOnce(&mut App) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with(f));
 }
 
+/// Where the text of a run comes from.
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Notch,
+    /// The practice button in the welcome guide.
+    Practice,
+    Clipboard,
+}
+
 struct Run {
     controls: Controls,
     percent: u8,
     time_left: u32,
-    text: String,
-    seconds_left: u32,
-    /// When the countdown ended without another window in front.
+    pending: Pending,
+    source: Source,
+    /// The window to type into, when it is known before the countdown.
+    chosen: Option<platform::Front>,
+    /// When TypeLark began waiting for a window or an answer.
     waiting_since: Option<Instant>,
-    /// Started from the practice button in the welcome guide.
-    practice: bool,
-    /// Both are set once the typing thread has started.
+    /// Set once the typing thread has started.
     app: Option<String>,
+    /// The chosen window, or 0.
     target: isize,
 }
 
@@ -102,6 +117,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     notch.set_open_height(PANEL.1 + platform::TOP_INSET);
     notch.on_pill_clicked(|| with(App::pill_clicked));
     notch.on_pause(|| with(App::toggle_pause));
+    notch.on_confirm(|| with(App::confirm));
     notch.on_finish_now(|| with(App::finish_now));
     notch.on_collapse(|| with(App::close_panel));
     notch.on_start(|| with(App::start_from_notch));
@@ -241,7 +257,7 @@ impl App {
     fn set_status(&mut self, text: &str) {
         self.notch.set_status(text.into());
         if !self.notch.get_expanded() {
-            let buttons = if self.notch.get_typing() { PILL_BUTTONS } else { 0.0 };
+            let buttons = if self.notch.get_typing() || self.notch.get_asking() { PILL_BUTTONS } else { 0.0 };
             let wanted = (text.chars().count() as f32 * 6.6 + 48.0).clamp(PILL.0, 460.0) + buttons;
             // Ignore tiny changes so the pill doesn't wobble while counting.
             if (wanted - self.size.0).abs() > 12.0 || self.size.1 != PILL.1 {
@@ -364,6 +380,7 @@ impl App {
             Slot::Start if self.run.is_some() => self.stop(),
             Slot::Start => self.start_from_notch(),
             Slot::Pause => self.toggle_pause(),
+            Slot::Clipboard => self.type_clipboard(),
         }
     }
 
@@ -375,10 +392,46 @@ impl App {
             self.notch.set_problem(true);
             return;
         }
-        self.begin(text, false);
+        self.begin(Pending::new(text, self.config.start_delay), Source::Notch, None);
     }
 
-    fn begin(&mut self, text: String, practice: bool) {
+    fn type_clipboard(&mut self) {
+        if let Some(run) = &self.run {
+            if run.pending.is_asking() && run.waiting_since.is_some_and(|t| t.elapsed() > READING_TIME) {
+                self.confirm();
+            }
+            return;
+        }
+        // The text stays in memory: it is never saved, shown or logged.
+        let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).ok();
+        match Pending::from_clipboard(text, self.config.clipboard_delay) {
+            Ok(pending) => self.begin_here(pending, Source::Clipboard),
+            Err(message) => self.announce(message, true),
+        }
+    }
+
+    /// Types into the window that is in front right now. If the user leaves it
+    /// during the countdown, typing starts paused instead of following them.
+    fn begin_here(&mut self, pending: Pending, source: Source) {
+        let front = platform::front();
+        if front.as_ref().is_some_and(|f| f.blocked) {
+            return self.announce(BLOCKED, true);
+        }
+        let chosen = front.filter(|f| f.accepts_typing(self.is_notch(f), false));
+        self.begin(pending, source, chosen);
+    }
+
+    /// The user wants the long clipboard text typed.
+    fn confirm(&mut self) {
+        let Some(run) = self.run.as_mut().filter(|r| r.pending.is_asking()) else { return };
+        run.pending.confirm();
+        run.waiting_since = None;
+        self.notch.set_asking(false);
+        self.return_to_target();
+        self.tick();
+    }
+
+    fn begin(&mut self, pending: Pending, source: Source, chosen: Option<platform::Front>) {
         if self.run.is_some() {
             return;
         }
@@ -395,12 +448,12 @@ impl App {
             controls: Controls::default(),
             percent: 0,
             time_left: 0,
-            text,
-            seconds_left: self.config.start_delay,
+            pending,
+            source,
+            target: chosen.as_ref().map_or(0, |f| f.id),
+            chosen,
             waiting_since: None,
-            practice,
             app: None,
-            target: 0,
         });
         if self.notch.get_expanded() {
             self.close_panel();
@@ -413,16 +466,36 @@ impl App {
     /// Counts down, then waits until another app's window is in front.
     fn tick(&mut self) {
         let Some(run) = &mut self.run else { return };
-        if run.seconds_left > 0 {
-            let status = format!("Click where to type… {}", run.seconds_left);
-            run.seconds_left -= 1;
-            self.set_status(&self.with_stop_help(status));
-            self.run_timer.start(TimerMode::SingleShot, Duration::from_secs(1), || with(App::tick));
-            return;
+        match run.pending.step() {
+            Next::Cancelled => return self.finish("Stopped", false),
+            Next::Ask(count) => {
+                if run.waiting_since.get_or_insert_with(Instant::now).elapsed() > CHOOSE_WINDOW {
+                    return self.finish("Nothing was typed", false);
+                }
+                self.notch.set_asking(true);
+                self.set_status(&format!("Type all {count} characters from your clipboard?"));
+                self.run_timer.start(TimerMode::SingleShot, Duration::from_millis(400), || with(App::tick));
+                return;
+            }
+            Next::Wait(seconds) => {
+                let status = match run.source {
+                    Source::Clipboard if run.chosen.is_some() => format!("Typing your clipboard in {seconds}…"),
+                    _ => format!("Click where to type… {seconds}"),
+                };
+                self.set_status(&self.with_stop_help(status));
+                self.run_timer.start(TimerMode::SingleShot, Duration::from_secs(1), || with(App::tick));
+                return;
+            }
+            Next::Go => {}
+        }
+        if let Some(front) = run.chosen.take() {
+            return self.launch(front);
         }
         match platform::front() {
-            Some(f) if f.blocked => self.finish("That app runs as administrator, so Windows won't let TypeLark type in it.", true),
-            Some(f) if self.run.as_ref().is_some_and(|r| f.accepts_typing(self.is_notch(&f), r.practice)) => self.launch(f),
+            Some(f) if f.blocked => self.finish(BLOCKED, true),
+            Some(f) if self.run.as_ref().is_some_and(|r| f.accepts_typing(self.is_notch(&f), r.source == Source::Practice)) => {
+                self.launch(f)
+            }
             _ => {
                 // Giving up matters: otherwise a click much later would start the typing.
                 let Some(run) = &mut self.run else { return };
@@ -437,24 +510,28 @@ impl App {
 
     fn launch(&mut self, front: platform::Front) {
         let Some(run) = &mut self.run else { return };
-        let profile = self.config.profile_for(&front.app).clone();
+        let Some(text) = run.pending.take() else { return };
+        let copied = run.source == Source::Clipboard;
+        let profile = if copied { &self.config.default_profile } else { self.config.profile_for(&front.app) }.clone();
         run.app = Some(front.app.clone());
         run.target = front.id;
-        let (controls, text) = (run.controls.clone(), std::mem::take(&mut run.text));
+        let controls = run.controls.clone();
         let (config, dir) = (self.config.clone(), self.dir.clone());
-        let nameless = front.app.is_empty() && !config.app_profiles.is_empty();
+        let nameless = !copied && front.app.is_empty() && !config.app_profiles.is_empty();
         self.notch.set_paused(false);
         self.notch.set_finishing(false);
         self.notch.set_typing(true);
         self.show_progress();
         std::thread::spawn(move || {
             let mut rng = fastrand::Rng::new();
-            let clipboard = if placeholders::wants_clipboard(&text) {
+            let clipboard = if !copied && placeholders::wants_clipboard(&text) {
                 arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
             } else {
                 String::new()
             };
-            let mut text = placeholders::expand(&text, chrono::Local::now().naive_local(), &clipboard, &mut rng);
+            // Copied text is typed exactly as it is, even if it contains {{date}}.
+            let mut text =
+                if copied { text } else { placeholders::expand(&text, chrono::Local::now().naive_local(), &clipboard, &mut rng) };
             let mut runner = (!profile.plugins.is_empty()).then(|| Runner::new(&config, &plugins::scan(&dir), &profile.plugins));
             if let Some(r) = &mut runner {
                 text = r.change_text(text);
@@ -531,7 +608,7 @@ impl App {
 
     /// Clicking the notch brings TypeLark forward on a Mac, which would pause the typing.
     fn return_to_target(&self) {
-        if let Some(run) = &self.run
+        if let Some(run) = self.run.as_ref().filter(|r| r.target != 0)
             && platform::front().is_some_and(|f| self.is_notch(&f))
         {
             platform::focus(run.target);
@@ -556,8 +633,9 @@ impl App {
     }
 
     fn stop(&mut self) {
-        let Some(run) = &self.run else { return };
+        let Some(run) = &mut self.run else { return };
         run.controls.stop();
+        run.pending.cancel();
         // Once the thread runs, it reports back when it has really stopped.
         if run.app.is_none() {
             self.finish("Stopped", false);
@@ -571,6 +649,7 @@ impl App {
         let keys = std::mem::take(&mut self.run_keys);
         self.release(keys);
         self.notch.set_typing(false);
+        self.notch.set_asking(false);
         self.notch.set_busy(false);
         self.announce(message, problem);
     }
@@ -754,7 +833,8 @@ impl App {
             });
         });
         s.on_practice(|| {
-            with(|a| a.begin("Hello! This is TypeLark typing for you, with small pauses and the odd typo that gets fixed.".into(), true))
+            let text = "Hello! This is TypeLark typing for you, with small pauses and the odd typo that gets fixed.";
+            with(|a| a.begin(Pending::new(text.into(), a.config.start_delay), Source::Practice, None))
         });
         s.on_finish_welcome(close_settings);
         s.window().on_close_requested(|| {
@@ -823,7 +903,9 @@ impl App {
         s.set_start_key(label(&self.config.start_hotkey));
         s.set_stop_key(label(&self.config.stop_hotkey));
         s.set_pause_key(label(&self.config.pause_hotkey));
+        s.set_clipboard_key(label(&self.config.clipboard_hotkey));
         s.set_start_delay(self.config.start_delay as i32);
+        s.set_clipboard_delay(self.config.clipboard_delay as i32);
         s.set_listening(self.listening);
     }
 
@@ -838,6 +920,7 @@ impl App {
         t.vm_keys = s.get_vm();
         t.boost_wpm = s.get_boost() as u32;
         self.config.start_delay = s.get_start_delay() as u32;
+        self.config.clipboard_delay = s.get_clipboard_delay() as u32;
         self.config.animations = s.get_animations();
         self.config.hide_notch = s.get_hide_notch();
         self.config.theme = THEMES[(s.get_theme() as usize).min(THEMES.len() - 1)].into();
@@ -926,6 +1009,7 @@ fn slot(number: i32) -> Option<Slot> {
         1 => Some(Slot::Start),
         2 => Some(Slot::Stop),
         3 => Some(Slot::Pause),
+        4 => Some(Slot::Clipboard),
         _ => None,
     }
 }

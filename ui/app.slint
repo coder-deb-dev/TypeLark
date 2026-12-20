@@ -23,6 +23,9 @@ export component NotchWindow inherits Window {
     in property <bool> typing;
     in property <bool> paused;
     in property <bool> finishing;
+    // Waiting for a yes before typing a very long clipboard.
+    in property <bool> asking;
+    callback confirm();
     callback pause();
     callback finish-now();
     in property <string> status: "TypeLark";
@@ -69,6 +72,14 @@ export component NotchWindow inherits Window {
                     }
                 }
                 Label { text: root.status; font-size: 12px; }
+                if root.asking: VerticalLayout {
+                    alignment: center;
+                    PillButton { text: "Type it"; clicked => { root.confirm(); } }
+                }
+                if root.asking: VerticalLayout {
+                    alignment: center;
+                    PillButton { text: "Cancel"; clicked => { root.pill-clicked(); } }
+                }
                 if root.typing: VerticalLayout {
                     alignment: center;
                     PillButton { text: root.paused ? "Resume" : "Pause"; clicked => { root.pause(); } }
@@ -250,6 +261,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> vm;
     in-out property <int> boost;
     in-out property <int> start-delay;
+    in-out property <int> clipboard-delay;
     in-out property <bool> animations;
     in-out property <bool> hide-notch;
     in-out property <int> theme;
@@ -258,7 +270,8 @@ export component SettingsWindow inherits Window {
     in property <string> start-key;
     in property <string> stop-key;
     in property <string> pause-key;
-    // 0 nothing, 1 start, 2 stop, 3 pause
+    in property <string> clipboard-key;
+    // 0 nothing, 1 start, 2 stop, 3 pause, 4 clipboard
     in property <int> listening;
     in property <string> shortcut-message;
     callback listen(int);
@@ -373,6 +386,17 @@ export component SettingsWindow inherits Window {
                 remove => { root.remove-shortcut(3); }
                 pressed(e) => { root.key(e); }
             }
+            ShortcutRow {
+                text: "Type the clipboard";
+                hint: "Types the text you copied into the window you are in, without opening the notch.";
+                shortcut: root.clipboard-key;
+                removable: root.clipboard-key != "None";
+                listening: root.listening == 4;
+                listen => { root.listen(4); }
+                cancel => { root.listen(0); }
+                remove => { root.remove-shortcut(4); }
+                pressed(e) => { root.key(e); }
+            }
             if root.shortcut-message != "": Hint { text: root.shortcut-message; color: Theme.accent; }
             Slider {
                 text: "Wait before typing";
@@ -380,6 +404,14 @@ export component SettingsWindow inherits Window {
                 minimum: 0;
                 maximum: 10;
                 value <=> root.start-delay;
+                edited => { root.edited(); }
+            }
+            Slider {
+                text: "Wait before typing the clipboard";
+                value-text: root.clipboard-delay == 0 ? "No wait" : root.clipboard-delay == 1 ? "1 second" : root.clipboard-delay + " seconds";
+                minimum: 0;
+                maximum: 5;
+                value <=> root.clipboard-delay;
                 edited => { root.edited(); }
             }
             Hint { text: "This gives you time to click where the text should go. If you switch to another window while it types, TypeLark pauses until you come back."; }

@@ -104,7 +104,19 @@ Café costs €5 — "fun" 😀 done.
 - [ ] The buttons worked, and typing continued in TextEdit without clicking it again:
 - [ ] Finish now typed the rest quickly, with nothing missing:
 
-## 11. Extra, if you have time
+## 11. Typing the clipboard
+
+1. Copy a sentence, click into TextEdit, and press **Shift+F8** (or Fn+Shift+F8).
+2. Do it again, and press **Esc** during the countdown.
+3. Do it again, and click Finder during the countdown. Wait five seconds, then go back to TextEdit.
+4. Copy a very long text (more than 5,000 characters) and press the shortcut. Click **Cancel**, then try again with **Type it**.
+
+- [ ] The sentence was typed after a countdown:
+- [ ] Esc cancelled it and nothing was typed:
+- [ ] Nothing was typed into Finder, and it continued in TextEdit:
+- [ ] The long text was only typed after **Type it**:
+
+## 12. Extra, if you have time
 
 - [ ] In Terminal, with Terminal > Secure Keyboard Entry turned on: does typing work? Do the shortcuts?
 - [ ] With an app in full screen: can you see the notch?

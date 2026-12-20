@@ -8,6 +8,7 @@ pub enum Slot {
     Start,
     Stop,
     Pause,
+    Clipboard,
 }
 
 impl Slot {

@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const MAX_START_DELAY: u32 = 10;
+pub const MAX_CLIPBOARD_DELAY: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -34,6 +35,10 @@ pub struct Config {
     pub stop_hotkey: String,
     /// Empty when the user doesn't want one.
     pub pause_hotkey: String,
+    /// Types the clipboard. Empty when the user doesn't want it.
+    pub clipboard_hotkey: String,
+    /// Countdown in seconds before clipboard text is typed.
+    pub clipboard_delay: u32,
     pub start_delay: u32,
     pub theme: String,
     pub animations: bool,
@@ -51,6 +56,8 @@ impl Default for Config {
             start_hotkey: "F8".into(),
             stop_hotkey: "Escape".into(),
             pause_hotkey: "F9".into(),
+            clipboard_hotkey: "Shift+F8".into(),
+            clipboard_delay: 2,
             start_delay: 3,
             theme: "Midnight".into(),
             animations: true,
@@ -111,7 +118,12 @@ impl Config {
 
     /// Every shortcut that is set, the most important first.
     pub fn shortcuts(&self) -> Vec<(Slot, &str)> {
-        let all = [(Slot::Start, &self.start_hotkey), (Slot::Stop, &self.stop_hotkey), (Slot::Pause, &self.pause_hotkey)];
+        let all = [
+            (Slot::Start, &self.start_hotkey),
+            (Slot::Stop, &self.stop_hotkey),
+            (Slot::Pause, &self.pause_hotkey),
+            (Slot::Clipboard, &self.clipboard_hotkey),
+        ];
         all.into_iter().map(|(slot, key)| (slot, key.as_str())).filter(|(_, key)| !key.is_empty()).collect()
     }
 
@@ -120,6 +132,7 @@ impl Config {
             Slot::Start => self.start_hotkey = key,
             Slot::Stop => self.stop_hotkey = key,
             Slot::Pause => self.pause_hotkey = key,
+            Slot::Clipboard => self.clipboard_hotkey = key,
         }
     }
 
@@ -130,6 +143,7 @@ impl Config {
             Slot::Start => "starts typing",
             Slot::Stop => "stops typing",
             Slot::Pause => "pauses typing",
+            Slot::Clipboard => "types your clipboard",
         };
         Some(format!("{} already {job}. Choose a different shortcut.", shortcut::label(key)))
     }
@@ -139,6 +153,10 @@ impl Config {
         if self.conflict(Slot::Pause, &self.pause_hotkey).is_some() {
             self.pause_hotkey.clear();
         }
+        if self.conflict(Slot::Clipboard, &self.clipboard_hotkey).is_some() {
+            self.clipboard_hotkey.clear();
+        }
+        self.clipboard_delay = self.clipboard_delay.min(MAX_CLIPBOARD_DELAY);
         self.start_delay = self.start_delay.min(MAX_START_DELAY);
         self.default_profile.typing = self.default_profile.typing.clamped();
         for p in &mut self.app_profiles {
@@ -278,6 +296,19 @@ mod tests {
         assert_eq!(c.conflict(Slot::Pause, "F9"), None, "its own key is fine");
         c.set_shortcut(Slot::Pause, String::new());
         assert_eq!(c.conflict(Slot::Stop, "F9"), None);
+    }
+
+    #[test]
+    fn the_clipboard_shortcut_is_checked_too() {
+        let c = Config::default();
+        for (slot, key) in c.shortcuts() {
+            assert_eq!(c.conflict(slot, key), None, "the normal shortcuts don't clash");
+        }
+        assert!(c.conflict(Slot::Start, "Shift+F8").unwrap().contains("clipboard"));
+        assert!(c.conflict(Slot::Clipboard, "F8").unwrap().contains("starts typing"));
+        let old = load_text("old-clipboard", r#"{"start_hotkey":"Shift+F8"}"#);
+        assert_eq!((old.start_hotkey.as_str(), old.clipboard_hotkey.as_str(), old.clipboard_delay), ("Shift+F8", "", 2));
+        assert_eq!(load_text("long-delay", r#"{"clipboard_delay":60}"#).clipboard_delay, MAX_CLIPBOARD_DELAY);
     }
 
     #[test]
