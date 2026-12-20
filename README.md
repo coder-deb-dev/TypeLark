@@ -6,6 +6,13 @@ Useful for live demos and recorded tutorials, for virtual machines and remote de
 
 This is a rewrite in Rust of the original [NotchType by ShawonPaul7](https://github.com/ShawonPaul7/NotchType). The idea, the look and the typing rhythm come from that project.
 
+<a href="https://slint.dev">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/MadeWithSlint-dark.svg">
+    <img src="docs/MadeWithSlint-light.svg" alt="#MadeWithSlint" height="64">
+  </picture>
+</a>
+
 ## Features
 
 - **The notch.** Click it, paste your text, press `F8`, and click where the text should go. Press `Esc` to stop before the next letter.
@@ -65,4 +72,4 @@ Please follow the rules of your school, workplace and the websites you use; some
 
 Original NotchType by [ShawonPaul7](https://github.com/ShawonPaul7) and the NotchType contributors. This version by Coder-DEB. Both are under the [MIT License](LICENSE).
 
-The interface is [made with Slint](https://slint.dev), used under its royalty-free license.
+The interface is [made with Slint](https://slint.dev), used under its royalty-free license. The #MadeWithSlint logo is by SixtyFPS GmbH, under [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/).
