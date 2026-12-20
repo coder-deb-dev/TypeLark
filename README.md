@@ -30,7 +30,21 @@ To remove it, delete the program and its settings folder: `%APPDATA%\NotchType` 
 
 ## Compared with the original
 
-<!-- BENCHMARK -->
+Measured on one Windows 11 laptop, comparing the released programs. "First start" is the first launch after the file is new to the computer, when Windows checks it for viruses.
+
+| | Original 1.1.8 | This version |
+|---|---|---|
+| First start | 7.84 s | 0.76 s |
+| Later starts | 4.1-4.2 s | 0.1 s |
+| Memory, its own / in total | 50 / 128 MB | 3.6 / 21.6 MB |
+| Processor use while waiting | 0.0% | 0.0% |
+| Program size | 48.6 MB, unpacks 120.6 MB at every start | 10.8 MB, unpacks nothing |
+| Real speed when set to 300 words per minute* | 255 | 304 |
+| Processor use while typing at 300* | 5.0% of one core | 4.4-4.8% of one core |
+
+\* The original was measured running from its source code. Processor use while typing is about the same in both: most of it is the cost of sending keys. Each typing figure comes from only one or two short runs.
+
+The scripts are in [`benchmark/`](benchmark), and the full notes on the original are in [docs/AUDIT.md](docs/AUDIT.md). The Mac version has not been measured.
 
 ## Build it yourself
 
