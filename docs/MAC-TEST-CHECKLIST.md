@@ -130,6 +130,7 @@ Café costs €5 — "fun" 😀 done.
 
 - [ ] In Terminal, with Terminal > Secure Keyboard Entry turned on: does typing work? Do the shortcuts?
 - [ ] With an app in full screen: can you see the notch?
+- [ ] Do the animations look smooth: the notch opening, the sidebar highlight in Settings, buttons when pressed? Is anything jumpy or blurry?
 - [ ] After quitting from the menu bar icon and opening it again: are your settings still there?
 - [ ] With "Virtual machine mode" on and a keyboard that isn't US English: which characters come out wrong? (Some are expected to.)
 

@@ -25,7 +25,7 @@ This is a rewrite in Rust of the original [NotchType by ShawonPaul7](https://git
 - **Code editor mode** for editors that indent new lines by themselves, and **virtual machine mode** for windows that only understand real key codes.
 - **Placeholders:** `{{date}}`, `{{time}}`, `{{day}}`, `{{clipboard}}` and `{{rand4}}` (four random digits).
 - **Restricted plugins.** Small scripts that can change the text or its rhythm, but can't open files, go online or read your clipboard. None runs until you allow it. See [Writing a plugin](docs/PLUGINS.md).
-- **Four themes**, smooth animations you can turn off, and an icon near the clock.
+- **Four themes** with previews, smooth animations you can turn off, and an icon near the clock.
 - **Private.** No accounts, no tracking, no internet access at all. The text you paste or copy is never saved to disk; only the snippets you choose to save are.
 
 ## Install
