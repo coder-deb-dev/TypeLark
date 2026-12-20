@@ -322,7 +322,7 @@ impl App {
         } else {
             let secs = (count as f32 * self.config.default_profile.typing.base_ms() / 1000.0).ceil() as u32;
             let time = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
-            format!("{count} characters, about {time}")
+            format!("{count} character{}, about {time}", if count == 1 { "" } else { "s" })
         };
         self.notch.set_problem(false);
         self.notch.set_message(message.into());
@@ -373,7 +373,7 @@ impl App {
         self.tick();
     }
 
-    /// Counts down, then waits until another window is in front.
+    /// Counts down, then waits until another app's window is in front.
     fn tick(&mut self) {
         let Some(run) = &mut self.run else { return };
         if run.seconds_left > 0 {
@@ -385,7 +385,7 @@ impl App {
         }
         match platform::front() {
             Some(f) if f.blocked => self.finish("That app runs as administrator, so Windows won't let NotchType type in it.", true),
-            Some(f) if !self.is_notch(&f) => self.launch(f),
+            Some(f) if !f.own => self.launch(f),
             _ => {
                 // Giving up matters: otherwise a click much later would start the typing.
                 let Some(run) = &mut self.run else { return };

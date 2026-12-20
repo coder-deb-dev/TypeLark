@@ -17,4 +17,6 @@ pub struct Front {
     pub app: String,
     /// Windows silently ignores keys sent to programs running as administrator.
     pub blocked: bool,
+    /// One of NotchType's own windows, which it never types into.
+    pub own: bool,
 }

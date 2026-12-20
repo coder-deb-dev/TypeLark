@@ -31,7 +31,8 @@ unsafe extern "C" {
 pub fn front() -> Option<Front> {
     let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
     let name = app.localizedName().map(|n| n.to_string()).unwrap_or_default();
-    Some(Front { id: app.processIdentifier() as isize, app: app_key(&name), blocked: false })
+    let pid = app.processIdentifier();
+    Some(Front { id: pid as isize, app: app_key(&name), blocked: false, own: pid as u32 == std::process::id() })
 }
 
 pub fn open_apps() -> Vec<String> {

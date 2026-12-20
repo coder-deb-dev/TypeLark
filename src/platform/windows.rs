@@ -60,9 +60,10 @@ pub fn front() -> Option<Front> {
     if window.is_null() {
         return None;
     }
-    let (app, elevated) = describe(process_of(window)).unwrap_or_default();
+    let pid = process_of(window);
+    let (app, elevated) = describe(pid).unwrap_or_default();
     let blocked = elevated && is_elevated(unsafe { GetCurrentProcess() }) == Some(false);
-    Some(Front { id: window as isize, app, blocked })
+    Some(Front { id: window as isize, app, blocked, own: pid == std::process::id() })
 }
 
 /// Names of the programs that have a normal window open.
