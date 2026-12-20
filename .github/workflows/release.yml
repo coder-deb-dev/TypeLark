@@ -1,11 +1,10 @@
 name: Release Windows & macOS
 
 # Push a tag such as v2.0.0 to build both apps and prepare a draft release.
-# "Run workflow" builds them without making a release.
+# The patterns match v2.x to v9.x and v10.x and up, so the original's v1 tags do nothing.
 on:
   push:
-    tags: ["v*"]
-  workflow_dispatch:
+    tags: ["v[2-9].*", "v[1-9][0-9]+.*"]
 
 permissions:
   contents: read
@@ -27,7 +26,7 @@ jobs:
           cp target/release/notchtype.exe dist/NotchType-Windows.exe
           cp LICENSE dist/LICENSE.txt
           python tools/third_party.py dist/THIRD-PARTY-LICENSES.txt
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist
@@ -90,23 +89,31 @@ jobs:
             xcrun notarytool submit dist/NotchType-macOS.dmg --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
             xcrun stapler staple dist/NotchType-macOS.dmg
           fi
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
     needs: [windows, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: files
           merge-multiple: true
+      - name: Make the checksum file
+        working-directory: files
+        run: |
+          test -f NotchType-Windows.exe
+          test -f NotchType-macOS.dmg
+          sha256sum * | tee "$RUNNER_TEMP/SHA256SUMS.txt"
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" .
+          sha256sum --check SHA256SUMS.txt
       - name: Prepare a draft release
+        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes --title "NotchType $GITHUB_REF_NAME"
