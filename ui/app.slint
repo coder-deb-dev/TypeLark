@@ -1,5 +1,5 @@
-import { AboutSlint } from "std-widgets.slint";
-import { Theme, Label, Hint, Heading, Button, Toggle, Slider, Editor, Field, PillButton } from "widgets.slint";
+import { AboutSlint, Palette } from "std-widgets.slint";
+import { Theme, Label, Hint, Heading, Button, Toggle, Slider, Editor, Field, PillButton, Step } from "widgets.slint";
 export { Theme }
 
 export component NotchWindow inherits Window {
@@ -43,6 +43,15 @@ export component NotchWindow inherits Window {
     public function focus-editor() { editor.focus(); }
     public function leave-editor() { editor.unfocus(); }
 
+    // The dot breathes while typing. Twenty steps a second look smooth at this
+    // size and cost far less than redrawing with the screen. Off when paused.
+    property <float> phase;
+    pulse := Timer {
+        interval: 50ms;
+        running: root.busy && Theme.animations && !root.problem && !root.paused && !root.asking;
+        triggered => { root.phase = mod(root.phase + 0.036, 1); }
+    }
+
     Rectangle {
         background: Theme.bg;
         border-bottom-left-radius: root.see-through ? 12px : 0px;
@@ -51,13 +60,21 @@ export component NotchWindow inherits Window {
 
         // The small pill.
         Rectangle {
-            visible: !root.expanded;
+            visible: !root.expanded || self.opacity > 0;
+            opacity: root.expanded ? 0 : 1;
+            animate opacity { duration: Theme.speed; }
             y: root.top-inset;
-            height: parent.height - root.top-inset;
+            // Stays at the top while the notch grows around it.
+            height: min(parent.height - root.top-inset, 32px);
             accessible-role: button;
-            accessible-label: root.busy ? root.status + ". Click to stop" : "Open TypeLark";
+            accessible-label: root.busy ? root.status + ", click to stop" : "Open TypeLark";
             accessible-action-default => { root.pill-clicked(); }
-            TouchArea { mouse-cursor: pointer; clicked => { root.pill-clicked(); } }
+            pill-touch := TouchArea { mouse-cursor: pointer; clicked => { root.pill-clicked(); } }
+            // A faint wash on hover, so the pill reads as something to click.
+            Rectangle {
+                background: Theme.ink.with-alpha(pill-touch.has-hover ? 0.05 : 0);
+                animate background { duration: Theme.speed; }
+            }
             HorizontalLayout {
                 alignment: center;
                 spacing: 8px;
@@ -66,9 +83,19 @@ export component NotchWindow inherits Window {
                     Rectangle {
                         width: 7px;
                         height: 7px;
-                        border-radius: 3.5px;
-                        background: root.busy || root.problem ? Theme.accent : Theme.muted;
-                        animate background { duration: Theme.speed; }
+                        property <float> beat: pulse.running ? (1 - cos(root.phase * 360deg)) / 2 : 0;
+                        Rectangle {
+                            width: 7px + 8px * parent.beat;
+                            height: self.width;
+                            border-radius: self.width / 2;
+                            background: Theme.accent.with-alpha(0.35 * (1 - parent.beat));
+                            visible: parent.beat > 0;
+                        }
+                        Rectangle {
+                            border-radius: 3.5px;
+                            background: root.busy || root.problem ? Theme.accent : Theme.muted;
+                            animate background { duration: Theme.speed; }
+                        }
                     }
                 }
                 Label { text: root.status; font-size: 12px; }
@@ -90,20 +117,31 @@ export component NotchWindow inherits Window {
                 }
             }
             if root.busy: Rectangle {
-                x: 0;
-                y: parent.height - 3px;
-                height: 3px;
-                width: parent.width * root.progress;
-                background: Theme.accent;
-                animate width { duration: Theme.speed; }
+                x: 6px;
+                y: parent.height - 4px;
+                width: parent.width - 12px;
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.line;
+                Rectangle {
+                    x: 0;
+                    width: max(2px, parent.width * root.progress);
+                    border-radius: 1px;
+                    background: Theme.accent;
+                    animate width { duration: Theme.slow; easing: ease-out; }
+                }
             }
         }
 
         // The opened panel. It keeps its full size so nothing jumps while the window grows.
         Rectangle {
-            visible: root.expanded;
+            visible: root.expanded || self.opacity > 0;
+            opacity: root.expanded ? 1 : 0;
+            animate opacity { duration: root.expanded ? Theme.slow : Theme.speed; easing: ease-out; }
             x: (parent.width - self.width) / 2;
-            y: root.top-inset;
+            // Drops into place as the notch grows, and lifts away as it shrinks.
+            y: root.top-inset - (root.expanded ? 0 : Theme.nudge);
+            animate y { duration: Theme.slow; easing: ease-out; }
             width: root.open-width;
             height: root.open-height - root.top-inset;
             VerticalLayout {
@@ -171,10 +209,18 @@ export struct SnippetRow {
 component Page inherits Rectangle {
     in property <string> title;
     in property <string> intro;
+    // Each page is made fresh when it opens, so this runs on every page change.
+    property <bool> shown;
+    Timer { interval: 1ms; running: !root.shown; triggered => { root.shown = true; } }
+    hover := TouchArea { }
     flick := Flickable {
         content-height: max(self.height, content.preferred-height);
         content-width: self.width;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: Theme.slow; easing: ease-out; }
         content := VerticalLayout {
+            y: root.shown ? 0 : Theme.nudge;
+            animate y { duration: Theme.slow; easing: ease-out; }
             alignment: start;
             padding: 24px;
             spacing: 12px;
@@ -183,11 +229,14 @@ component Page inherits Rectangle {
             @children
         }
     }
+    // A thin scrollbar, clearer while the pointer is over the page.
     if flick.content-height > flick.height: Rectangle {
         x: parent.width - 7px;
         width: 4px;
         border-radius: 2px;
-        background: Theme.line;
+        background: Theme.muted;
+        opacity: hover.has-hover ? 0.6 : 0.3;
+        animate opacity { duration: Theme.slow; }
         height: max(30px, flick.height * (flick.height / flick.content-height));
         y: (flick.height - self.height) * (-flick.content-y / (flick.content-height - flick.height));
     }
@@ -273,6 +322,10 @@ export component SettingsWindow inherits Window {
     in-out property <bool> animations;
     in-out property <bool> hide-notch;
     in-out property <int> theme;
+    // Keeps the small print under the Slint logo readable on the light theme.
+    function match-logo() { Palette.color-scheme = root.theme == 1 ? ColorScheme.light : ColorScheme.dark; }
+    init => { root.match-logo(); }
+    changed theme => { root.match-logo(); }
     callback edited();
 
     in property <string> start-key;
@@ -315,24 +368,54 @@ export component SettingsWindow inherits Window {
         if root.page != 5: Rectangle {
             width: 150px;
             background: Theme.panel;
-            VerticalLayout {
-                padding: 12px;
-                padding-top: 24px;
-                spacing: 4px;
-                alignment: start;
-                for item in [
-                    { name: "Typing", page: 0 },
-                    { name: "Shortcuts", page: 1 },
-                    { name: "Snippets", page: 6 },
-                    { name: "Plugins", page: 2 },
-                    { name: "Look", page: 3 },
-                    { name: "About", page: 4 },
-                ]: Button {
-                    text: item.name;
-                    quiet: true;
-                    selected: root.page == item.page;
-                    clicked => { root.page = item.page; root.page-changed(); }
+            property <length> gap: 34px;
+            property <length> top: 64px;
+            // Snippets is page 6, but comes third in the list.
+            property <int> place: root.page == 6 ? 2 : root.page >= 2 ? root.page + 1 : root.page;
+            HorizontalLayout {
+                x: 18px;
+                y: 22px;
+                height: 22px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.accent; }
                 }
+                Label { text: "TypeLark"; font-weight: 600; font-size: 14px; }
+            }
+            // The highlight slides to the page you pick, rather than jumping.
+            Rectangle {
+                x: 12px;
+                width: parent.width - 24px;
+                height: 30px;
+                y: parent.top + parent.place * parent.gap;
+                border-radius: 7px;
+                background: Theme.line;
+                animate y { duration: Theme.slow; easing: ease-out-back; }
+                Rectangle {
+                    x: 0;
+                    y: 8px;
+                    width: 3px;
+                    height: 14px;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                }
+            }
+            for item[i] in [
+                { name: "Typing", page: 0 },
+                { name: "Shortcuts", page: 1 },
+                { name: "Snippets", page: 6 },
+                { name: "Plugins", page: 2 },
+                { name: "Look", page: 3 },
+                { name: "About", page: 4 },
+            ]: Button {
+                x: 12px;
+                y: parent.top + i * parent.gap;
+                width: parent.width - 24px;
+                text: item.name;
+                quiet: true;
+                current: root.page == item.page;
+                clicked => { root.page = item.page; root.page-changed(); }
             }
         }
 
@@ -533,12 +616,54 @@ export component SettingsWindow inherits Window {
         if root.page == 3: Page {
             title: "Look";
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 10px;
                 alignment: start;
-                for name[i] in ["Midnight", "Paper", "Ocean", "Forest"]: Button {
-                    text: name;
-                    selected: root.theme == i;
-                    clicked => { root.theme = i; root.edited(); }
+                for name[i] in ["Midnight", "Paper", "Ocean", "Forest"]: Rectangle {
+                    property <bool> on: root.theme == i;
+                    width: 112px;
+                    height: 92px;
+                    accessible-role: button;
+                    accessible-label: name + " theme";
+                    accessible-checkable: true;
+                    accessible-checked: on;
+                    accessible-action-default => { root.theme = i; root.edited(); }
+                    border-radius: 10px;
+                    border-width: on || swatch-focus.has-focus ? 2px : 1px;
+                    border-color: swatch-focus.has-focus ? Theme.ink : on ? Theme.accent : swatch-touch.has-hover ? Theme.muted : Theme.line;
+                    animate border-color { duration: Theme.speed; }
+                    background: Theme.panel;
+                    transform-scale: swatch-touch.pressed ? 96% : 100%;
+                    animate transform-scale { duration: Theme.speed; easing: ease-out; }
+                    // Tab and Space choose a theme too.
+                    swatch-focus := FocusScope {
+                        key-pressed(e) => {
+                            if (e.text == " " || e.text == "\n") { root.theme = i; root.edited(); return accept; }
+                            reject
+                        }
+                    }
+                    swatch-touch := TouchArea { mouse-cursor: pointer; clicked => { root.theme = i; root.edited(); } }
+                    // A tiny notch, drawn in that theme's own colors.
+                    Rectangle {
+                        x: 8px;
+                        y: 8px;
+                        width: parent.width - 16px;
+                        height: 48px;
+                        border-radius: 6px;
+                        background: Theme.bg-of(i);
+                        border-width: 1px;
+                        border-color: Theme.line-of(i);
+                        Rectangle { x: 10px; y: 10px; width: 46px; height: 6px; border-radius: 3px; background: Theme.line-of(i); }
+                        Rectangle { x: 10px; y: 22px; width: 64px; height: 6px; border-radius: 3px; background: Theme.panel-of(i); }
+                        Rectangle { x: parent.width - 34px; y: parent.height - 16px; width: 24px; height: 8px; border-radius: 4px; background: Theme.accent-of(i); }
+                    }
+                    Text {
+                        x: 10px;
+                        y: 64px;
+                        text: name;
+                        color: on ? Theme.ink : Theme.muted;
+                        font-weight: on ? 600 : 400;
+                        animate color { duration: Theme.speed; }
+                    }
                 }
             }
             Toggle { text: "Animations"; hint: "Turn this off if you prefer things not to move."; checked <=> root.animations; toggled => { root.edited(); } }
@@ -571,9 +696,9 @@ export component SettingsWindow inherits Window {
                     HorizontalLayout { alignment: start; Button { text: "Open Mac settings"; primary: true; clicked => { root.ask-permission(); } } }
                 }
             }
-            Label { text: "1.  Click the notch at the top of your screen and paste your text."; }
-            Label { text: "2.  Press " + root.start-key + ", then click where the text should go."; }
-            Label { text: "3.  Press " + root.stop-key + " to stop at any time."; }
+            Step { number: 1; text: "Click the notch at the top of your screen and paste your text."; }
+            Step { number: 2; text: "Press " + root.start-key + ", then click where the text should go."; }
+            Step { number: 3; text: "Press " + root.stop-key + " to stop at any time."; }
             Hint { text: "Try it: press the button, then click inside the box and wait " + root.start-delay + " seconds."; font-size: 13px; }
             Editor { height: 110px; placeholder: "Practice box"; }
             HorizontalLayout {
