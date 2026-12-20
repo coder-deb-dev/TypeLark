@@ -18,6 +18,7 @@ This is a rewrite in Rust of the original [NotchType by ShawonPaul7](https://git
 - **The notch.** Click it, paste your text, press `F8`, and click where the text should go. Press `Esc` to stop before the next letter.
 - **Your own shortcuts.** Change every key in Settings. `Esc` and `F9` are only taken while TypeLark is typing.
 - **Type what you copied.** Press `Shift+F8` in any window and TypeLark types your clipboard there after a short countdown.
+- **Snippets.** Save texts you use often, each with its own shortcut if you like. They are stored as plain text, so don't save passwords in them.
 - **You stay in control.** While it types, the notch shows the time left, a **Pause** button (or press `F9`) and **Finish now**, which types the rest at top speed.
 - **Settings for each app.** Type slowly with the odd corrected typo in a chat app, and fast without any in a code editor.
 - **Pauses by itself** when you switch windows or hold Ctrl, Alt, Shift or the Windows key, and continues when you come back.
@@ -25,7 +26,7 @@ This is a rewrite in Rust of the original [NotchType by ShawonPaul7](https://git
 - **Placeholders:** `{{date}}`, `{{time}}`, `{{day}}`, `{{clipboard}}` and `{{rand4}}` (four random digits).
 - **Restricted plugins.** Small scripts that can change the text or its rhythm, but can't open files, go online or read your clipboard. None runs until you allow it. See [Writing a plugin](docs/PLUGINS.md).
 - **Four themes**, smooth animations you can turn off, and an icon near the clock.
-- **Private.** No accounts, no tracking, no internet access at all. The text you paste is never saved to disk.
+- **Private.** No accounts, no tracking, no internet access at all. The text you paste or copy is never saved to disk; only the snippets you choose to save are.
 
 ## Install
 

@@ -116,7 +116,17 @@ Café costs €5 — "fun" 😀 done.
 - [ ] Nothing was typed into Finder, and it continued in TextEdit:
 - [ ] The long text was only typed after **Type it**:
 
-## 12. Extra, if you have time
+## 12. Snippets
+
+1. Open Settings > Snippets, press **+ New snippet**, and fill in a name and a text.
+2. Give it the shortcut Control+Option+1, click into TextEdit, and press it.
+3. Add a second snippet and try to give it the same shortcut.
+
+- [ ] The snippet was typed after a countdown:
+- [ ] The second one was refused with a clear message:
+- [ ] After quitting and opening TypeLark again, both snippets are still there:
+
+## 13. Extra, if you have time
 
 - [ ] In Terminal, with Terminal > Secure Keyboard Entry turned on: does typing work? Do the shortcuts?
 - [ ] With an app in full screen: can you see the notch?

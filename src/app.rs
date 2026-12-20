@@ -2,7 +2,7 @@
 //! Everything here runs on the main thread; only the typing itself does not.
 
 use crate::platform::{self, SystemKeyboard};
-use crate::{NotchWindow, PluginRow, SettingsWindow, Theme};
+use crate::{NotchWindow, PluginRow, SettingsWindow, SnippetRow, Theme};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 use slint::{CloseRequestResponse, ComponentHandle, Global, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
-use typelark::config::{Config, Profile};
+use typelark::config::{Config, Profile, Snippet};
 use typelark::pending::{Next, Pending};
 use typelark::plugins::{self, Plugin, Runner, Status};
 use typelark::shortcut::{self, Held, Slot};
@@ -33,6 +33,8 @@ const GROW: Duration = Duration::from_millis(170);
 const IDLE: &str = "TypeLark";
 const BLOCKED: &str = "That app runs as administrator, so Windows won't let TypeLark type in it.";
 const WELCOME_PAGE: i32 = 5;
+/// The settings window numbers snippet shortcuts from here.
+const SNIPPETS_FROM: i32 = 10;
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -53,12 +55,14 @@ fn post(f: impl FnOnce(&mut App) + Send + 'static) {
 }
 
 /// Where the text of a run comes from.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 enum Source {
     Notch,
     /// The practice button in the welcome guide.
     Practice,
     Clipboard,
+    /// Its name.
+    Snippet(String),
 }
 
 struct Run {
@@ -86,6 +90,8 @@ pub struct App {
     previous: Option<isize>,
     settings: Option<SettingsWindow>,
     profile: usize,
+    /// The snippet that is open in the settings window.
+    snippet: Option<usize>,
     plugins: Vec<Plugin>,
     listening: i32,
     hotkeys: Option<GlobalHotKeyManager>,
@@ -140,6 +146,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
         previous: platform::front().map(|f| f.id),
         settings: None,
         profile: 0,
+        snippet: None,
         plugins: Vec::new(),
         listening: 0,
         hotkeys: None,
@@ -381,6 +388,7 @@ impl App {
             Slot::Start => self.start_from_notch(),
             Slot::Pause => self.toggle_pause(),
             Slot::Clipboard => self.type_clipboard(),
+            Slot::Snippet(i) => self.type_snippet(*i, true),
         }
     }
 
@@ -407,6 +415,23 @@ impl App {
         match Pending::from_clipboard(text, self.config.clipboard_delay) {
             Ok(pending) => self.begin_here(pending, Source::Clipboard),
             Err(message) => self.announce(message, true),
+        }
+    }
+
+    /// `here` means the window in front; otherwise the user still has to click into one.
+    fn type_snippet(&mut self, index: usize, here: bool) {
+        let Some(s) = self.config.snippets.get(index) else { return };
+        if self.run.is_some() {
+            return;
+        }
+        if s.text.trim().is_empty() {
+            return self.announce("This snippet is empty", true);
+        }
+        let (text, source) = (s.text.clone(), Source::Snippet(s.title()));
+        if here {
+            self.begin_here(Pending::new(text, self.config.clipboard_delay), source);
+        } else {
+            self.begin(Pending::new(text, self.config.start_delay), source, None);
         }
     }
 
@@ -478,8 +503,9 @@ impl App {
                 return;
             }
             Next::Wait(seconds) => {
-                let status = match run.source {
+                let status = match &run.source {
                     Source::Clipboard if run.chosen.is_some() => format!("Typing your clipboard in {seconds}…"),
+                    Source::Snippet(name) if run.chosen.is_some() => format!("Typing \"{name}\" in {seconds}…"),
                     _ => format!("Click where to type… {seconds}"),
                 };
                 self.set_status(&self.with_stop_help(status));
@@ -660,7 +686,8 @@ impl App {
     fn take_keys(&mut self, always_on: bool) -> Vec<Slot> {
         let Some(manager) = &self.hotkeys else { return Vec::new() };
         let (mut taken, mut failed) = (Vec::new(), Vec::new());
-        for (slot, text) in self.config.shortcuts().into_iter().filter(|(s, _)| s.always_on() == always_on) {
+        let wanted = self.config.shortcuts().into_iter();
+        for (slot, text) in wanted.filter(|(s, key)| s.always_on() == always_on && self.config.problem(*s, key).is_none()) {
             match text.parse::<HotKey>().ok().filter(|k| manager.register(*k).is_ok()) {
                 Some(key) => taken.push((slot, key)),
                 None => failed.push(slot),
@@ -686,9 +713,13 @@ impl App {
         self.unregister_keys();
         self.notch.set_start_key(shortcut::label(&self.config.start_hotkey).into());
         let failed = self.take_keys(true);
-        let key = self.config.shortcuts().into_iter().find(|(s, _)| failed.contains(s)).map(|(_, key)| shortcut::label(key));
-        if let Some(key) = key {
+        let shortcuts = self.config.shortcuts();
+        let taken = shortcuts.iter().find(|(s, _)| failed.contains(s)).map(|(_, key)| shortcut::label(key));
+        let problem = shortcuts.iter().find_map(|(slot, key)| self.config.problem(*slot, key));
+        if let Some(key) = taken {
             self.announce(&format!("Another app uses {key}. Choose a different shortcut in Settings."), true);
+        } else if let Some(problem) = problem {
+            self.announce(&problem, true);
         }
     }
 
@@ -746,6 +777,64 @@ impl App {
         self.save_soon();
     }
 
+    // ---- Snippets --------------------------------------------------------
+
+    fn select_snippet(&mut self, index: Option<usize>) {
+        if self.listening > 0 {
+            self.listen(0);
+        }
+        self.snippet = index.filter(|i| *i < self.config.snippets.len());
+        if let Some(s) = &self.settings {
+            let snippet = self.snippet.map(|i| self.config.snippets[i].clone()).unwrap_or_default();
+            s.set_snippet_name(snippet.name.into());
+            s.set_snippet_text(snippet.text.into());
+            s.set_removing_snippet(false);
+        }
+        self.fill_snippets();
+        // Explains a clash that was written into the settings file by hand.
+        let problem = self.snippet.and_then(|i| self.config.problem(Slot::Snippet(i), &self.config.snippets[i].hotkey));
+        self.shortcut_message(&problem.unwrap_or_default());
+    }
+
+    fn add_snippet(&mut self) {
+        let name = format!("Snippet {}", self.config.snippets.len() + 1);
+        self.config.snippets.push(Snippet { name, ..Default::default() });
+        self.select_snippet(Some(self.config.snippets.len() - 1));
+        self.save_soon();
+    }
+
+    fn remove_snippet(&mut self) {
+        let Some(index) = self.snippet.take() else { return };
+        self.config.snippets.remove(index);
+        // The ones after it have moved up, so their shortcuts need their new places.
+        self.register_keys();
+        self.select_snippet(None);
+        self.save_soon();
+    }
+
+    fn read_snippet(&mut self) {
+        let (Some(s), Some(i)) = (&self.settings, self.snippet) else { return };
+        self.config.snippets[i].name = s.get_snippet_name().into();
+        self.config.snippets[i].text = s.get_snippet_text().into();
+        s.set_removing_snippet(false);
+        self.fill_snippets();
+        self.save_soon();
+    }
+
+    fn fill_snippets(&self) {
+        let Some(s) = &self.settings else { return };
+        let row = |(i, x): (usize, &Snippet)| SnippetRow {
+            title: x.title().into(),
+            shortcut: if x.hotkey.is_empty() { "".into() } else { shortcut::label(&x.hotkey).into() },
+            problem: self.config.problem(Slot::Snippet(i), &x.hotkey).is_some(),
+        };
+        let rows: Vec<SnippetRow> = self.config.snippets.iter().enumerate().map(row).collect();
+        s.set_snippets(ModelRc::new(VecModel::from(rows)));
+        s.set_snippet_index(self.snippet.map_or(-1, |i| i as i32));
+        let key = self.snippet.map_or("", |i| &self.config.snippets[i].hotkey);
+        s.set_snippet_key(shortcut::label_with_help(key, cfg!(target_os = "macos")).into());
+    }
+
     // ---- Settings window -------------------------------------------------
 
     fn open_settings(&mut self, page: i32) {
@@ -790,6 +879,17 @@ impl App {
             })
         });
         s.on_listen(|which| with(|a| a.listen(which)));
+        s.on_add_snippet(|| with(App::add_snippet));
+        s.on_select_snippet(|i| with(|a| a.select_snippet(usize::try_from(i).ok())));
+        s.on_remove_snippet(|| with(App::remove_snippet));
+        s.on_snippet_edited(|| with(App::read_snippet));
+        s.on_type_snippet(|| {
+            with(|a| {
+                if let Some(i) = a.snippet {
+                    a.type_snippet(i, false);
+                }
+            })
+        });
         s.on_remove_shortcut(|which| with(|a| a.remove_shortcut(which)));
         s.on_key(|e| {
             // On a Mac, Slint reports Command as "control" and Control as "meta".
@@ -843,6 +943,7 @@ impl App {
         });
         self.settings = Some(s);
         self.profile = 0;
+        self.snippet = None;
         self.apply_look();
         self.reload_plugins();
         self.fill_shortcuts();
@@ -858,7 +959,9 @@ impl App {
         if self.listening > 0 {
             self.listen(0);
         }
+        self.shortcut_message("");
         if let Some(s) = &self.settings {
+            s.set_removing_snippet(false);
             let apps: Vec<SharedString> = platform::open_apps().into_iter().map(Into::into).collect();
             s.set_open_apps(ModelRc::new(VecModel::from(apps)));
         }
@@ -907,6 +1010,7 @@ impl App {
         s.set_start_delay(self.config.start_delay as i32);
         s.set_clipboard_delay(self.config.clipboard_delay as i32);
         s.set_listening(self.listening);
+        self.fill_snippets();
     }
 
     /// Copies what the user changed in the settings window.
@@ -1010,7 +1114,7 @@ fn slot(number: i32) -> Option<Slot> {
         2 => Some(Slot::Stop),
         3 => Some(Slot::Pause),
         4 => Some(Slot::Clipboard),
-        _ => None,
+        n => usize::try_from(n - SNIPPETS_FROM).ok().map(Slot::Snippet),
     }
 }
 

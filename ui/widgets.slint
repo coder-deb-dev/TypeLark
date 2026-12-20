@@ -204,6 +204,33 @@ export component Slider inherits Rectangle {
     }
 }
 
+// A box for one line of text.
+export component Field inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> label;
+    callback edited();
+    height: 32px;
+    background: Theme.panel;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.muted : Theme.line;
+    clip: true;
+    forward-focus: input;
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: 100%;
+        vertical-alignment: center;
+        single-line: true;
+        color: Theme.ink;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.on-accent;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        edited => { root.edited(); }
+    }
+}
+
 // A multi-line text box that keeps the cursor in view.
 export component Editor inherits Rectangle {
     in-out property <string> text <=> input.text;

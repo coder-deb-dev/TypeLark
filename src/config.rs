@@ -26,6 +26,28 @@ impl Default for Profile {
     }
 }
 
+/// A text the user saved to type again. It is stored as plain text.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Snippet {
+    pub name: String,
+    pub text: String,
+    /// Empty when it has none.
+    pub hotkey: String,
+}
+
+impl Snippet {
+    /// A name that is short and never empty.
+    pub fn title(&self) -> String {
+        let name = self.name.trim();
+        match name.char_indices().nth(30) {
+            _ if name.is_empty() => "Unnamed".into(),
+            Some((end, _)) => format!("{}…", &name[..end]),
+            None => name.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -39,6 +61,7 @@ pub struct Config {
     pub clipboard_hotkey: String,
     /// Countdown in seconds before clipboard text is typed.
     pub clipboard_delay: u32,
+    pub snippets: Vec<Snippet>,
     pub start_delay: u32,
     pub theme: String,
     pub animations: bool,
@@ -58,6 +81,7 @@ impl Default for Config {
             pause_hotkey: "F9".into(),
             clipboard_hotkey: "Shift+F8".into(),
             clipboard_delay: 2,
+            snippets: Vec::new(),
             start_delay: 3,
             theme: "Midnight".into(),
             animations: true,
@@ -118,13 +142,14 @@ impl Config {
 
     /// Every shortcut that is set, the most important first.
     pub fn shortcuts(&self) -> Vec<(Slot, &str)> {
-        let all = [
+        let fixed = [
             (Slot::Start, &self.start_hotkey),
             (Slot::Stop, &self.stop_hotkey),
             (Slot::Pause, &self.pause_hotkey),
             (Slot::Clipboard, &self.clipboard_hotkey),
         ];
-        all.into_iter().map(|(slot, key)| (slot, key.as_str())).filter(|(_, key)| !key.is_empty()).collect()
+        let snippets = self.snippets.iter().enumerate().map(|(i, s)| (Slot::Snippet(i), &s.hotkey));
+        fixed.into_iter().chain(snippets).map(|(slot, key)| (slot, key.as_str())).filter(|(_, key)| !key.is_empty()).collect()
     }
 
     pub fn set_shortcut(&mut self, slot: Slot, key: String) {
@@ -133,6 +158,11 @@ impl Config {
             Slot::Stop => self.stop_hotkey = key,
             Slot::Pause => self.pause_hotkey = key,
             Slot::Clipboard => self.clipboard_hotkey = key,
+            Slot::Snippet(i) => {
+                if let Some(s) = self.snippets.get_mut(i) {
+                    s.hotkey = key;
+                }
+            }
         }
     }
 
@@ -140,12 +170,22 @@ impl Config {
     pub fn conflict(&self, slot: Slot, key: &str) -> Option<String> {
         let (other, _) = self.shortcuts().into_iter().find(|(s, k)| *s != slot && shortcut::same(k, key))?;
         let job = match other {
-            Slot::Start => "starts typing",
-            Slot::Stop => "stops typing",
-            Slot::Pause => "pauses typing",
-            Slot::Clipboard => "types your clipboard",
+            Slot::Start => "starts typing".to_string(),
+            Slot::Stop => "stops typing".to_string(),
+            Slot::Pause => "pauses typing".to_string(),
+            Slot::Clipboard => "types your clipboard".to_string(),
+            Slot::Snippet(i) => format!("types your snippet \"{}\"", self.snippets[i].title()),
         };
         Some(format!("{} already {job}. Choose a different shortcut.", shortcut::label(key)))
+    }
+
+    /// What is wrong with a shortcut from the settings file, which the user can
+    /// edit by hand. Such a shortcut must not be taken from other apps.
+    pub fn problem(&self, slot: Slot, key: &str) -> Option<String> {
+        if !matches!(slot, Slot::Snippet(_)) || key.is_empty() {
+            return None;
+        }
+        self.conflict(slot, key).or_else(|| shortcut::unsuitable(slot, key).map(Into::into))
     }
 
     fn tidy(mut self) -> Self {
@@ -309,6 +349,83 @@ mod tests {
         let old = load_text("old-clipboard", r#"{"start_hotkey":"Shift+F8"}"#);
         assert_eq!((old.start_hotkey.as_str(), old.clipboard_hotkey.as_str(), old.clipboard_delay), ("Shift+F8", "", 2));
         assert_eq!(load_text("long-delay", r#"{"clipboard_delay":60}"#).clipboard_delay, MAX_CLIPBOARD_DELAY);
+    }
+
+    fn with_snippets(keys: &[&str]) -> Config {
+        let snippet =
+            |(i, key): (usize, &&str)| Snippet { name: format!("Text {i}"), text: "Hi,\nthere é 😀".into(), hotkey: key.to_string() };
+        Config { snippets: keys.iter().enumerate().map(snippet).collect(), ..Default::default() }
+    }
+
+    #[test]
+    fn snippet_shortcuts_clash_with_everything_else() {
+        let mut c = with_snippets(&["Ctrl+Alt+1", "Ctrl+Alt+2", ""]);
+        // With TypeLark's own keys.
+        for (key, job) in [("F8", "starts"), ("Escape", "stops"), ("F9", "pauses"), ("Shift+F8", "your clipboard")] {
+            assert!(c.conflict(Slot::Snippet(0), key).unwrap().contains(job), "{key}");
+        }
+        // With each other, in any order of writing, and the message names the other one.
+        assert!(c.conflict(Slot::Snippet(0), "alt+ctrl+2").unwrap().contains("\"Text 1\""));
+        // The other way round: TypeLark's own keys can't take a snippet's key.
+        for slot in [Slot::Start, Slot::Stop, Slot::Pause, Slot::Clipboard] {
+            assert!(c.conflict(slot, "Ctrl+Alt+1").unwrap().contains("\"Text 0\""), "{slot:?}");
+        }
+        assert_eq!(c.conflict(Slot::Snippet(0), "Ctrl+Alt+1"), None, "its own key is fine");
+        assert_eq!(c.conflict(Slot::Snippet(2), ""), None, "no shortcut is fine");
+        // A removed or changed shortcut is free again.
+        c.set_shortcut(Slot::Snippet(1), "Ctrl+Alt+3".into());
+        assert_eq!(c.conflict(Slot::Snippet(0), "Ctrl+Alt+2"), None);
+        c.snippets.remove(1);
+        assert_eq!(c.conflict(Slot::Snippet(0), "Ctrl+Alt+3"), None);
+        c.set_shortcut(Slot::Snippet(99), "F1".into());
+    }
+
+    #[test]
+    fn clashes_written_into_the_file_by_hand_are_found() {
+        let c = with_snippets(&["Escape", "Ctrl+Alt+2", "Ctrl+Alt+2", "Home", "Ctrl+Alt+4"]);
+        let bad: Vec<bool> = c.snippets.iter().enumerate().map(|(i, s)| c.problem(Slot::Snippet(i), &s.hotkey).is_some()).collect();
+        assert_eq!(bad, [true, true, true, true, false]);
+        // The main keys keep working.
+        assert_eq!(c.problem(Slot::Stop, "Escape"), None);
+    }
+
+    #[test]
+    fn snippets_survive_a_save_and_load() {
+        let dir = temp_dir("snippets");
+        let c = with_snippets(&["Ctrl+Alt+1", ""]);
+        c.save(&dir).unwrap();
+        assert_eq!(Config::load(&dir), c);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_from_version_2_0_loads_unchanged() {
+        let old = r#"{
+            "default_profile": {"name": "Everywhere else", "app": "", "typing": {"wpm": 120, "error_rate": 2, "realism": false,
+                "code_mode": false, "vm_keys": false, "boost_wpm": 0, "boost_every_secs": 10}, "plugins": ["shout.rhai"]},
+            "app_profiles": [{"name": "Slack", "app": "slack", "typing": {"wpm": 60}, "plugins": []}],
+            "start_hotkey": "Ctrl+Alt+T", "stop_hotkey": "F7", "start_delay": 5, "theme": "Ocean",
+            "animations": false, "hide_notch": true, "allowed_plugins": {"shout.rhai": "abc"}, "welcomed": true
+        }"#;
+        let c = load_text("version-2-0", old);
+        assert!(c.snippets.is_empty());
+        assert_eq!((c.start_hotkey.as_str(), c.stop_hotkey.as_str(), c.start_delay), ("Ctrl+Alt+T", "F7", 5));
+        assert_eq!((c.pause_hotkey.as_str(), c.clipboard_hotkey.as_str(), c.clipboard_delay), ("F9", "Shift+F8", 2));
+        assert_eq!((c.theme.as_str(), c.animations, c.hide_notch, c.welcomed), ("Ocean", false, true, true));
+        assert_eq!((c.default_profile.typing.wpm, c.profile_for("slack").typing.wpm), (120, 60));
+        assert_eq!(c.default_profile.plugins, ["shout.rhai"]);
+        assert_eq!(c.allowed_plugins["shout.rhai"], "abc");
+        // A snippet with missing parts doesn't spoil the file either.
+        let partial = load_text("partial-snippet", r#"{"snippets":[{"text":"hi"}],"start_delay":7}"#);
+        assert_eq!((partial.snippets[0].title(), partial.start_delay), ("Unnamed".into(), 7));
+    }
+
+    #[test]
+    fn long_snippet_names_are_shortened_for_display() {
+        let title = |name: &str| Snippet { name: name.into(), ..Default::default() }.title();
+        assert_eq!(title("  Address "), "Address");
+        assert_eq!(title(&"é".repeat(31)), format!("{}…", "é".repeat(30)));
+        assert_eq!(title(&"é".repeat(30)), "é".repeat(30));
     }
 
     #[test]

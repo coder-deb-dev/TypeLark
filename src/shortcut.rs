@@ -9,6 +9,8 @@ pub enum Slot {
     Stop,
     Pause,
     Clipboard,
+    /// Types the saved snippet with this index.
+    Snippet(usize),
 }
 
 impl Slot {
