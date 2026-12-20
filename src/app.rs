@@ -600,7 +600,7 @@ impl App {
         s.on_practice(|| {
             with(|a| a.begin("Hello! This is NotchType typing for you, with small pauses and the odd typo that gets fixed.".into()))
         });
-        s.on_finish_welcome(|| close_settings());
+        s.on_finish_welcome(close_settings);
         s.window().on_close_requested(|| {
             close_settings();
             CloseRequestResponse::HideWindow

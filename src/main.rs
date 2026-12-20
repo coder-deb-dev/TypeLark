@@ -12,12 +12,11 @@ fn main() -> Result<(), slint::PlatformError> {
     // Holding this lock means "already running". Windows and macOS release it
     // by themselves if the app crashes.
     let lock = std::fs::File::create(dir.join("running.lock"));
-    if let Ok(file) = &lock {
-        if matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
+    if let Ok(file) = &lock
+        && matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) {
             platform::show_running_copy();
             return Ok(());
         }
-    }
     app::start(dir)?;
     slint::run_event_loop_until_quit()?;
     app::shut_down();

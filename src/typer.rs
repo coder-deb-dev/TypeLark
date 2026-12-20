@@ -115,11 +115,10 @@ mod tests {
                 return Err("blocked".into());
             }
             self.keys.push(key);
-            if let Some((n, flag)) = &self.stop_at {
-                if self.keys.len() == *n {
+            if let Some((n, flag)) = &self.stop_at
+                && self.keys.len() == *n {
                     flag.stop();
                 }
-            }
             Ok(())
         }
         fn ready(&mut self) -> bool {

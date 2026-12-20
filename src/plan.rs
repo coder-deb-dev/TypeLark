@@ -169,14 +169,13 @@ pub fn build(
         }
         in_indent = false;
 
-        if opts.error_rate > 0 && rng.f32() * 100.0 < opts.error_rate as f32 {
-            if let Some(wrong) = typo_for(c, rng) {
+        if opts.error_rate > 0 && rng.f32() * 100.0 < opts.error_rate as f32
+            && let Some(wrong) = typo_for(c, rng) {
                 let notice = between(rng, 50.0, 110.0);
                 let fix = between(rng, 35.0, 70.0);
                 steps.push(Step { key: Key::Char(wrong), wait_ms: notice, counts: false, fixed: false });
                 steps.push(Step { key: Key::Backspace, wait_ms: fix, counts: false, fixed: false });
             }
-        }
 
         let mut wait = base;
         if opts.realism {
