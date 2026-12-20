@@ -1,0 +1,21 @@
+[package]
+name = "notchtype"
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+description = "A small floating auto-typer for demos, tutorials, remote desktops and accessibility"
+build = "build.rs"
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
+fastrand = "2"
+rhai = { version = "1.27.0", features = ["sync", "no_module", "no_time", "no_custom_syntax"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
