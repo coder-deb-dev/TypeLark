@@ -31,7 +31,7 @@ Get the latest version from the [Releases page](../../releases).
 
 **Windows:** download `TypeLark-Windows.exe` and open it. There is nothing to install. Windows may warn about an unknown publisher, because the program isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
 
-**macOS:** open `TypeLark-macOS.dmg` and drag TypeLark to Applications. If your Mac refuses to open it, go to **System Settings > Privacy & Security** and choose **Open Anyway**. The welcome guide then helps you switch on **Accessibility**, which macOS requires for any app that types. Input Monitoring is no longer needed.
+**macOS (experimental):** this version passes its automatic tests on a Mac, but nobody has used it on one yet. If you try it, [this checklist](docs/MAC-TEST-CHECKLIST.md) shows what to look for. Open `TypeLark-macOS.dmg` and drag TypeLark to Applications. If your Mac refuses to open it, go to **System Settings > Privacy & Security** and choose **Open Anyway**. The welcome guide then helps you switch on **Accessibility**, which macOS requires for any app that types. Input Monitoring is no longer needed.
 
 To remove it, delete the program and its settings folder: `%APPDATA%\TypeLark` on Windows, `~/Library/Application Support/TypeLark` on a Mac.
 
@@ -51,7 +51,7 @@ Measured on one Windows 11 laptop, comparing the released programs. "First start
 
 \* The original was measured running from its source code. Processor use while typing is about the same in both: most of it is the cost of sending keys. Each typing figure comes from only one or two short runs.
 
-The scripts are in [`benchmark/`](benchmark), and the full notes on the original are in [docs/AUDIT.md](docs/AUDIT.md). The Mac version has not been measured.
+The scripts are in [`benchmark/`](benchmark), and the full notes on the original are in [docs/AUDIT.md](docs/AUDIT.md). The Mac version has not been measured. The figures come from a build made shortly before version 2.0.0.
 
 ## Build it yourself
 
