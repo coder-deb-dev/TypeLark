@@ -54,6 +54,8 @@ pub struct App {
     config: Config,
     notch: NotchWindow,
     notch_id: Option<isize>,
+    /// What the user was working in before the notch took the keyboard.
+    previous: Option<isize>,
     settings: Option<SettingsWindow>,
     profile: usize,
     plugins: Vec<Plugin>,
@@ -80,7 +82,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
     notch.set_open_width(PANEL.0);
     notch.set_open_height(PANEL.1 + platform::TOP_INSET);
     notch.on_pill_clicked(|| with(App::pill_clicked));
-    notch.on_collapse(|| with(App::collapse));
+    notch.on_collapse(|| with(App::close_panel));
     notch.on_start(|| with(App::start_from_notch));
     notch.on_settings(|| with(|a| a.open_settings(0)));
     notch.on_edited(|| with(App::describe_text));
@@ -98,6 +100,7 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
         config,
         notch,
         notch_id: None,
+        previous: platform::front().map(|f| f.id),
         settings: None,
         profile: 0,
         plugins: Vec::new(),
@@ -116,9 +119,11 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
         permission_timer: Timer::default(),
     };
     app.apply_look();
+    let (left, top, width) = platform::screen(1.0);
+    app.notch.window().set_position(slint::PhysicalPosition::new((left + width / 2.0) as i32 - 130, top as i32));
     app.notch.show()?;
     APP.with(|a| *a.borrow_mut() = Some(app));
-    // The real window only exists once the event loop is running.
+    // The real window is only created once the event loop is running.
     Timer::single_shot(Duration::ZERO, || with(App::finish_start));
     Ok(())
 }
@@ -136,9 +141,14 @@ pub fn shut_down() {
 impl App {
     fn finish_start(&mut self) {
         self.notch_id = platform::window_id(self.notch.window());
-        if let Some(id) = self.notch_id {
-            platform::style_notch(id);
-        }
+        let Some(id) = self.notch_id else {
+            // Not there yet, so look again in a moment.
+            return Timer::single_shot(Duration::from_millis(5), || with(App::finish_start));
+        };
+        platform::style_notch(id);
+        platform::set_passive(id, true);
+        platform::ignore_raw_input();
+        self.give_back_focus();
         self.place(self.size);
 
         GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
@@ -235,6 +245,13 @@ impl App {
 
     fn expand(&mut self) {
         self.show_notch();
+        if let Some(f) = platform::front().filter(|f| !self.is_notch(f)) {
+            self.previous = Some(f.id);
+        }
+        if let Some(id) = self.notch_id {
+            platform::set_passive(id, false);
+            platform::focus(id);
+        }
         self.notch.set_wpm(self.config.default_profile.typing.wpm as i32);
         self.notch.set_expanded(true);
         self.describe_text();
@@ -246,15 +263,36 @@ impl App {
             with(|a| {
                 let in_front = platform::front().is_some_and(|f| a.is_notch(&f));
                 if was_in_front && !in_front {
-                    a.collapse();
+                    a.close_panel();
                 }
                 was_in_front |= in_front;
             })
         });
     }
 
+    fn give_back_focus(&mut self) {
+        if let Some(id) = self.previous.take() {
+            platform::focus(id);
+        }
+    }
+
+    /// Closes the panel and returns to the app the user came from.
+    fn close_panel(&mut self) {
+        // If they already clicked into another window, that is where they want to be.
+        let in_front = platform::front().is_some_and(|f| self.is_notch(&f));
+        self.collapse();
+        if in_front {
+            self.give_back_focus();
+        } else {
+            self.previous = None;
+        }
+    }
+
     fn collapse(&mut self) {
         self.focus_timer.stop();
+        if let Some(id) = self.notch_id {
+            platform::set_passive(id, true);
+        }
         self.notch.invoke_leave_editor();
         self.notch.set_expanded(false);
         let status = self.notch.get_status();
@@ -322,7 +360,7 @@ impl App {
         self.notch.set_busy(true);
         self.run = Some(Run { stop: StopFlag::default(), text, seconds_left: self.config.start_delay, app: None });
         if self.notch.get_expanded() {
-            self.collapse();
+            self.close_panel();
         }
         self.stop_key = self.config.stop_hotkey.parse::<HotKey>().ok().filter(|k| Some(*k) != self.start_key);
         if let (Some(m), Some(k)) = (&self.hotkeys, self.stop_key) {
@@ -501,6 +539,7 @@ impl App {
         let Ok(s) = SettingsWindow::new() else { return };
         s.set_version(env!("CARGO_PKG_VERSION").into());
         s.set_page(page);
+        s.set_app_icon(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&draw_icon(), ICON as u32, ICON as u32)));
         s.on_page_changed(|| with(App::page_changed));
         s.on_edited(|| with(App::read_settings));
         s.on_select_profile(|i| {

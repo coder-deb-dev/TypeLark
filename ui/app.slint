@@ -200,6 +200,8 @@ component ShortcutRow inherits Rectangle {
 
 export component SettingsWindow inherits Window {
     title: "NotchType settings";
+    in property <image> app-icon;
+    icon: app-icon;
     background: Theme.bg;
     default-font-size: 13px;
     preferred-width: 740px;

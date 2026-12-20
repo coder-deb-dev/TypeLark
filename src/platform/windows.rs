@@ -11,6 +11,7 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+use windows_sys::Win32::UI::Input::{RAWINPUTDEVICE, RIDEV_REMOVE, RegisterRawInputDevices};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// The notch sits this far above the screen edge, so that Windows 11 rounds
@@ -106,6 +107,30 @@ pub fn style_notch(id: isize) {
         let no_border = 0xFFFF_FFFEu32;
         DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR as u32, (&raw const no_border).cast(), 4);
     }
+}
+
+/// While passive, the notch never takes the keyboard away from another app,
+/// not even when it is clicked.
+pub fn set_passive(id: isize, passive: bool) {
+    let window = id as HWND;
+    unsafe {
+        let style = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32;
+        let style = if passive { style | WS_EX_NOACTIVATE } else { style & !WS_EX_NOACTIVATE };
+        SetWindowLongPtrW(window, GWL_EXSTYLE, style as isize);
+    }
+}
+
+pub fn focus(id: isize) {
+    unsafe { SetForegroundWindow(id as HWND) };
+}
+
+/// The window library asks Windows for every raw mouse movement. NotchType has
+/// no use for them, and they cost processor time whenever the mouse moves.
+pub fn ignore_raw_input() {
+    let device = |usage| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_REMOVE, hwndTarget: null_mut() };
+    let (mouse, keyboard) = (device(2), device(6));
+    let list = [mouse, keyboard];
+    unsafe { RegisterRawInputDevices(list.as_ptr(), 2, size_of::<RAWINPUTDEVICE>() as u32) };
 }
 
 /// Left edge, top edge and width of the usable part of the main screen, in pixels.

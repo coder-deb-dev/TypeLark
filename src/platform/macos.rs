@@ -3,7 +3,7 @@ use notchtype::config::app_key;
 use notchtype::plan::Key;
 use notchtype::typer::Keyboard;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplicationActivationPolicy, NSScreen, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationOptions, NSApplicationActivationPolicy, NSRunningApplication, NSScreen, NSWorkspace};
 use std::ffi::c_void;
 
 pub const TOP_INSET: f32 = 0.0;
@@ -53,6 +53,18 @@ pub fn window_id(_window: &slint::Window) -> Option<isize> {
 }
 
 pub fn style_notch(_id: isize) {}
+
+pub fn set_passive(_id: isize, _passive: bool) {}
+
+pub fn ignore_raw_input() {}
+
+/// Brings an app to the front. Zero, the notch's own id, means this app.
+pub fn focus(id: isize) {
+    let pid = if id == 0 { std::process::id() as i32 } else { id as i32 };
+    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+        app.activateWithOptions(NSApplicationActivationOptions::empty());
+    }
+}
 
 /// Left edge, top edge (just under the menu bar) and width of the main screen, in pixels.
 pub fn screen(scale: f32) -> (f32, f32, f32) {
