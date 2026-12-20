@@ -17,7 +17,7 @@ jobs:
       # Puts Microsoft's runtime inside the program, so it runs on a fresh PC.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cargo test --locked
       - run: cargo build --release --locked
       - name: Collect files
@@ -36,7 +36,7 @@ jobs:
     env:
       MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: cargo test --locked
       - name: Build for Apple and Intel chips
         run: |
