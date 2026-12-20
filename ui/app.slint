@@ -1,0 +1,441 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme, Label, Hint, Heading, Button, Toggle, Slider, Editor } from "widgets.slint";
+export { Theme }
+
+export component NotchWindow inherits Window {
+    title: "NotchType";
+    no-frame: true;
+    always-on-top: true;
+    background: see-through ? transparent : Theme.bg;
+    default-font-size: 13px;
+    preferred-width: 180px;
+    preferred-height: 40px;
+
+    in property <bool> see-through;
+    in property <length> top-inset;
+    in property <length> open-width;
+    in property <length> open-height;
+    in property <bool> expanded;
+    // True while counting down, typing or paused.
+    in property <bool> busy;
+    in property <float> progress;
+    in property <string> status: "NotchType";
+    in property <string> message;
+    in property <bool> problem;
+    in property <string> start-key;
+    in-out property <string> text <=> editor.text;
+    in-out property <int> wpm;
+    callback pill-clicked();
+    callback collapse();
+    callback start();
+    callback settings();
+    callback edited();
+    callback wpm-edited();
+    public function focus-editor() { editor.focus(); }
+    public function leave-editor() { editor.unfocus(); }
+
+    Rectangle {
+        background: Theme.bg;
+        border-bottom-left-radius: root.see-through ? 12px : 0px;
+        border-bottom-right-radius: root.see-through ? 12px : 0px;
+        clip: true;
+
+        // The small pill.
+        Rectangle {
+            visible: !root.expanded;
+            y: root.top-inset;
+            height: parent.height - root.top-inset;
+            accessible-role: button;
+            accessible-label: root.busy ? root.status + ". Click to stop" : "Open NotchType";
+            accessible-action-default => { root.pill-clicked(); }
+            TouchArea { mouse-cursor: pointer; clicked => { root.pill-clicked(); } }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: root.busy || root.problem ? Theme.accent : Theme.muted;
+                        animate background { duration: Theme.speed; }
+                    }
+                }
+                Label { text: root.status; font-size: 12px; }
+            }
+            if root.busy: Rectangle {
+                x: 0;
+                y: parent.height - 3px;
+                height: 3px;
+                width: parent.width * root.progress;
+                background: Theme.accent;
+                animate width { duration: Theme.speed; }
+            }
+        }
+
+        // The opened panel. It keeps its full size so nothing jumps while the window grows.
+        Rectangle {
+            visible: root.expanded;
+            x: (parent.width - self.width) / 2;
+            y: root.top-inset;
+            width: root.open-width;
+            height: root.open-height - root.top-inset;
+            VerticalLayout {
+                padding: 14px;
+                padding-top: 8px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 4px;
+                    Label { text: "NotchType"; font-weight: 600; horizontal-stretch: 1; }
+                    Button { text: "Clear"; quiet: true; enabled: editor.text != ""; clicked => { editor.text = ""; root.edited(); editor.focus(); } }
+                    Button { text: "Settings"; quiet: true; clicked => { root.settings(); } }
+                    Button { text: "Close"; quiet: true; clicked => { root.collapse(); } }
+                }
+                editor := Editor {
+                    vertical-stretch: 1;
+                    placeholder: "Paste or type the text you want typed for you";
+                    edited => { root.edited(); }
+                    escaped => { root.collapse(); }
+                }
+                Hint { text: root.message; color: root.problem ? Theme.accent : Theme.muted; overflow: elide; wrap: no-wrap; }
+                HorizontalLayout {
+                    spacing: 20px;
+                    Slider {
+                        text: "Speed";
+                        value-text: root.wpm + " words per minute";
+                        minimum: 20;
+                        maximum: 600;
+                        step: 5;
+                        value <=> root.wpm;
+                        horizontal-stretch: 1;
+                        edited => { root.wpm-edited(); }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Start (" + root.start-key + ")";
+                            primary: true;
+                            enabled: editor.text != "";
+                            clicked => { root.start(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export struct PluginRow {
+    file: string,
+    name: string,
+    description: string,
+    // 0 new, 1 changed since it was allowed, 2 allowed
+    state: int,
+    on: bool,
+}
+
+component Page inherits Rectangle {
+    in property <string> title;
+    in property <string> intro;
+    flick := Flickable {
+        content-height: max(self.height, content.preferred-height);
+        content-width: self.width;
+        content := VerticalLayout {
+            alignment: start;
+            padding: 24px;
+            spacing: 12px;
+            Heading { text: root.title; }
+            if root.intro != "": Hint { text: root.intro; font-size: 13px; }
+            @children
+        }
+    }
+    if flick.content-height > flick.height: Rectangle {
+        x: parent.width - 7px;
+        width: 4px;
+        border-radius: 2px;
+        background: Theme.line;
+        height: max(30px, flick.height * (flick.height / flick.content-height));
+        y: (flick.height - self.height) * (-flick.content-y / (flick.content-height - flick.height));
+    }
+}
+
+component ShortcutRow inherits Rectangle {
+    in property <string> text;
+    in property <string> hint;
+    in property <string> shortcut;
+    in property <bool> listening;
+    callback listen();
+    callback pressed(KeyEvent);
+    callback cancel();
+    vertical-stretch: 0;
+    HorizontalLayout {
+        spacing: 14px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Label { text: root.text; }
+            Hint { text: root.hint; }
+        }
+        scope := FocusScope {
+            width: 170px;
+            horizontal-stretch: 0;
+            key-pressed(e) => {
+                if (!root.listening) { return reject; }
+                root.pressed(e);
+                accept
+            }
+            changed has-focus => { if (!self.has-focus && root.listening) { root.cancel(); } }
+            Button {
+                width: 100%;
+                text: root.listening ? "Press keys now…" : root.shortcut;
+                selected: root.listening;
+                clicked => {
+                    if (root.listening) { root.cancel(); } else { root.listen(); scope.focus(); }
+                }
+            }
+        }
+    }
+}
+
+export component SettingsWindow inherits Window {
+    title: "NotchType settings";
+    background: Theme.bg;
+    default-font-size: 13px;
+    preferred-width: 740px;
+    preferred-height: 560px;
+    min-width: 640px;
+    min-height: 420px;
+
+    // 0 Typing, 1 Shortcuts, 2 Plugins, 3 Look, 4 About, 5 Welcome
+    in-out property <int> page;
+    callback page-changed();
+
+    in property <[string]> profiles;
+    in property <int> profile-index;
+    in property <[string]> open-apps;
+    property <bool> adding;
+    callback select-profile(int);
+    callback add-profile(string);
+    callback remove-profile();
+
+    in-out property <int> wpm;
+    in-out property <int> errors;
+    in-out property <bool> natural;
+    in-out property <bool> code;
+    in-out property <bool> vm;
+    in-out property <int> boost;
+    in-out property <int> start-delay;
+    in-out property <bool> animations;
+    in-out property <bool> hide-notch;
+    in-out property <int> theme;
+    callback edited();
+
+    in property <string> start-key;
+    in property <string> stop-key;
+    // 0 nothing, 1 start, 2 stop
+    in property <int> listening;
+    in property <string> shortcut-message;
+    callback listen(int);
+    callback key(KeyEvent);
+
+    in property <[PluginRow]> plugins;
+    callback allow-plugin(string, bool);
+    callback use-plugin(string, bool);
+    callback open-plugin-folder();
+    callback reload-plugins();
+
+    in property <string> version;
+    in property <bool> needs-permission;
+    callback ask-permission();
+    callback finish-welcome();
+    callback practice();
+
+    HorizontalLayout {
+        if root.page != 5: Rectangle {
+            width: 150px;
+            background: Theme.panel;
+            VerticalLayout {
+                padding: 12px;
+                padding-top: 24px;
+                spacing: 4px;
+                alignment: start;
+                for name[i] in ["Typing", "Shortcuts", "Plugins", "Look", "About"]: Button {
+                    text: name;
+                    quiet: true;
+                    selected: root.page == i;
+                    clicked => { root.page = i; root.page-changed(); }
+                }
+            }
+        }
+
+        if root.page == 0: Page {
+            title: "Typing";
+            intro: "Choose how NotchType types. You can give any app its own settings; it uses them whenever you type into that app.";
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for name[i] in root.profiles: Button {
+                    text: name;
+                    selected: root.profile-index == i;
+                    clicked => { root.adding = false; root.select-profile(i); }
+                }
+                Button { text: "+ Add app"; quiet: true; clicked => { root.adding = !root.adding; root.page-changed(); } }
+            }
+            if root.adding: Rectangle {
+                background: Theme.panel;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+                    Hint { text: "Apps that are open now. Don't see yours? Open it, then press \"+ Add app\" again."; }
+                    for app in root.open-apps: Button { text: app; clicked => { root.adding = false; root.add-profile(app); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Label { text: "Quick setups"; color: Theme.muted; }
+                Button { text: "Natural"; clicked => { root.wpm = 95; root.errors = 4; root.natural = true; root.edited(); } }
+                Button { text: "Steady"; clicked => { root.wpm = 160; root.errors = 0; root.natural = false; root.edited(); } }
+                Button { text: "Fast"; clicked => { root.wpm = 300; root.errors = 0; root.natural = false; root.edited(); } }
+            }
+            Slider { text: "Speed"; value-text: root.wpm + " words per minute"; minimum: 20; maximum: 600; step: 5; value <=> root.wpm; edited => { root.edited(); } }
+            Slider { text: "Typing mistakes"; value-text: root.errors == 0 ? "None" : root.errors + "% of letters, corrected right away"; minimum: 0; maximum: 15; value <=> root.errors; edited => { root.edited(); } }
+            Slider { text: "Speed boost"; value-text: root.boost == 0 ? "Off" : "+" + root.boost + " words per minute now and then"; minimum: 0; maximum: 50; value <=> root.boost; edited => { root.edited(); } }
+            Toggle { text: "Natural rhythm"; hint: "Small pauses after commas and full stops, and uneven timing."; checked <=> root.natural; toggled => { root.edited(); } }
+            Toggle { text: "Code editor mode"; hint: "Turn this on if your code comes out indented twice. It removes the spaces your editor adds by itself."; checked <=> root.code; toggled => { root.edited(); } }
+            Toggle { text: "Virtual machine mode"; hint: "Turn this on if nothing appears in a virtual machine or remote desktop window."; checked <=> root.vm; toggled => { root.edited(); } }
+            for p in root.plugins: VerticalLayout {
+                if p.state == 2: Toggle { text: "Plugin: " + p.name; hint: p.description; checked: p.on; toggled => { root.use-plugin(p.file, self.checked); } }
+            }
+            if root.profile-index > 0: HorizontalLayout {
+                alignment: start;
+                Button { text: "Remove these app settings"; clicked => { root.remove-profile(); } }
+            }
+        }
+
+        if root.page == 1: Page {
+            title: "Shortcuts";
+            intro: "These work in every app. The stop shortcut is only taken while NotchType is typing, so the key keeps its normal job the rest of the time.";
+            ShortcutRow {
+                text: "Start typing";
+                hint: "Press it again to stop.";
+                shortcut: root.start-key;
+                listening: root.listening == 1;
+                listen => { root.listen(1); }
+                cancel => { root.listen(0); }
+                pressed(e) => { root.key(e); }
+            }
+            ShortcutRow {
+                text: "Stop typing";
+                hint: "Stops before the next letter.";
+                shortcut: root.stop-key;
+                listening: root.listening == 2;
+                listen => { root.listen(2); }
+                cancel => { root.listen(0); }
+                pressed(e) => { root.key(e); }
+            }
+            if root.shortcut-message != "": Hint { text: root.shortcut-message; color: Theme.accent; }
+            Slider {
+                text: "Wait before typing";
+                value-text: root.start-delay == 0 ? "No wait" : root.start-delay == 1 ? "1 second" : root.start-delay + " seconds";
+                minimum: 0;
+                maximum: 10;
+                value <=> root.start-delay;
+                edited => { root.edited(); }
+            }
+            Hint { text: "This gives you time to click where the text should go. If you switch to another window while it types, NotchType pauses until you come back."; }
+        }
+
+        if root.page == 2: Page {
+            title: "Plugins";
+            intro: "Plugins are small scripts that change your text or its rhythm. They run in a closed box: they can see the text you are about to type, but they can't open files, use the internet, read your clipboard or start programs.";
+            for p in root.plugins: Rectangle {
+                background: Theme.panel;
+                border-radius: 8px;
+                HorizontalLayout {
+                    padding: 12px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 2px;
+                        alignment: center;
+                        Label { text: p.name; font-weight: 600; }
+                        Hint { text: p.description; }
+                        Hint {
+                            color: p.state == 1 ? Theme.accent : Theme.muted;
+                            text: p.state == 2 ? "Allowed. Turn it on for each app on the Typing page." : p.state == 1 ? "This file changed since you allowed it, so it is off. Allow it again only if you expected that." : "Not allowed yet, so it never runs. File: " + p.file;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button { text: p.state == 2 ? "Stop allowing" : "Allow"; primary: p.state != 2; clicked => { root.allow-plugin(p.file, p.state != 2); } }
+                    }
+                }
+            }
+            if root.plugins.length == 0: Hint { text: "No plugins found. Put a .rhai file in the plugin folder, then press Check again."; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { text: "Open plugin folder"; clicked => { root.open-plugin-folder(); } }
+                Button { text: "Check again"; clicked => { root.reload-plugins(); } }
+            }
+        }
+
+        if root.page == 3: Page {
+            title: "Look";
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for name[i] in ["Midnight", "Paper", "Ocean", "Forest"]: Button {
+                    text: name;
+                    selected: root.theme == i;
+                    clicked => { root.theme = i; root.edited(); }
+                }
+            }
+            Toggle { text: "Animations"; hint: "Turn this off if you prefer things not to move."; checked <=> root.animations; toggled => { root.edited(); } }
+            Toggle { text: "Hide the notch when it's not typing"; hint: "Open NotchType from its icon near the clock instead. Your shortcuts still work."; checked <=> root.hide-notch; toggled => { root.edited(); } }
+        }
+
+        if root.page == 4: Page {
+            title: "About NotchType " + root.version;
+            intro: "Free and open source under the MIT License. Based on the original NotchType by ShawonPaul7 and the NotchType contributors. This version is made by Coder-DEB.";
+            Hint { text: "NotchType never goes online. It collects nothing, and the text you paste is forgotten when you quit."; font-size: 13px; }
+            Hint { text: "Made for demos, tutorials, virtual machines, remote desktops and people who find typing hard. Please follow the rules of the school, workplace or website where you use it."; font-size: 13px; }
+            HorizontalLayout {
+                alignment: start;
+                Button { text: "Show the welcome guide"; clicked => { root.page = 5; root.page-changed(); } }
+            }
+            HorizontalLayout { alignment: start; AboutSlint { height: 110px; width: 180px; } }
+        }
+
+        if root.page == 5: Page {
+            title: "Welcome to NotchType";
+            intro: "It types text for you, one key at a time, into any app. Handy for demos, tutorials, remote computers, or when typing is hard.";
+            if root.needs-permission: Rectangle {
+                background: Theme.panel;
+                border-radius: 8px;
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 8px;
+                    Label { text: "First, let NotchType press keys"; font-weight: 600; }
+                    Hint { text: "Your Mac asks before any app may type for you. Press the button, find NotchType in the list and turn its switch on. This box disappears when it worked."; }
+                    HorizontalLayout { alignment: start; Button { text: "Open Mac settings"; primary: true; clicked => { root.ask-permission(); } } }
+                }
+            }
+            Label { text: "1.  Click the notch at the top of your screen and paste your text."; }
+            Label { text: "2.  Press " + root.start-key + ", then click where the text should go."; }
+            Label { text: "3.  Press " + root.stop-key + " to stop at any time."; }
+            Hint { text: "Try it: press the button, then click inside the box and wait " + root.start-delay + " seconds."; font-size: 13px; }
+            Editor { height: 110px; placeholder: "Practice box"; }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Button { text: "Type an example"; clicked => { root.practice(); } }
+                Button { text: "Done"; primary: true; clicked => { root.finish-welcome(); } }
+            }
+            Hint { text: "Please use it honestly, and follow the rules of the place where you use it."; }
+        }
+    }
+}

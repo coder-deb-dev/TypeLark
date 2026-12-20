@@ -172,6 +172,10 @@ impl Config {
 
 pub fn data_dir() -> PathBuf {
     let var = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    // Lets tests and portable copies keep their settings somewhere else.
+    if let Some(dir) = var("NOTCHTYPE_DIR") {
+        return dir;
+    }
     let base = if cfg!(target_os = "windows") {
         var("APPDATA")
     } else if cfg!(target_os = "macos") {

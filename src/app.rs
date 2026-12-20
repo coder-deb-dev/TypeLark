@@ -1,0 +1,781 @@
+//! Connects the windows, shortcuts and tray icon to the typing engine.
+//! Everything here runs on the main thread; only the typing itself does not.
+
+use crate::platform::{self, SystemKeyboard};
+use crate::{NotchWindow, PluginRow, SettingsWindow, Theme};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
+use notchtype::config::{Config, Profile};
+use notchtype::plugins::{self, Plugin, Runner, Status};
+use notchtype::shortcut::{self, Held};
+use notchtype::typer::{self, Event, StopFlag};
+use notchtype::{placeholders, plan};
+use slint::{CloseRequestResponse, ComponentHandle, Global, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+const THEMES: [&str; 4] = ["Midnight", "Paper", "Ocean", "Forest"];
+const PILL: (f32, f32) = (180.0, 32.0);
+const PANEL: (f32, f32) = (600.0, 250.0);
+const GROW: Duration = Duration::from_millis(170);
+const IDLE: &str = "NotchType";
+const WELCOME_PAGE: i32 = 5;
+
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` on the app, if it has started.
+fn with(f: impl FnOnce(&mut App)) {
+    APP.with(|a| {
+        if let Some(app) = a.borrow_mut().as_mut() {
+            f(app);
+        }
+    });
+}
+
+/// Same, from any thread.
+fn post(f: impl FnOnce(&mut App) + Send + 'static) {
+    let _ = slint::invoke_from_event_loop(move || with(f));
+}
+
+struct Run {
+    stop: StopFlag,
+    text: String,
+    seconds_left: u32,
+    /// Set once the typing thread has started.
+    app: Option<String>,
+}
+
+pub struct App {
+    dir: PathBuf,
+    config: Config,
+    notch: NotchWindow,
+    notch_id: Option<isize>,
+    settings: Option<SettingsWindow>,
+    profile: usize,
+    plugins: Vec<Plugin>,
+    listening: i32,
+    hotkeys: Option<GlobalHotKeyManager>,
+    start_key: Option<HotKey>,
+    stop_key: Option<HotKey>,
+    _tray: Option<TrayIcon>,
+    run: Option<Run>,
+    size: (f32, f32),
+    save_timer: Timer,
+    grow_timer: Timer,
+    focus_timer: Timer,
+    run_timer: Timer,
+    status_timer: Timer,
+    permission_timer: Timer,
+}
+
+pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
+    let config = Config::load(&dir);
+    let notch = NotchWindow::new()?;
+    notch.set_see_through(platform::SEE_THROUGH);
+    notch.set_top_inset(platform::TOP_INSET);
+    notch.set_open_width(PANEL.0);
+    notch.set_open_height(PANEL.1 + platform::TOP_INSET);
+    notch.on_pill_clicked(|| with(App::pill_clicked));
+    notch.on_collapse(|| with(App::collapse));
+    notch.on_start(|| with(App::start_from_notch));
+    notch.on_settings(|| with(|a| a.open_settings(0)));
+    notch.on_edited(|| with(App::describe_text));
+    notch.on_wpm_edited(|| {
+        with(|a| {
+            a.config.default_profile.typing.wpm = a.notch.get_wpm() as u32;
+            a.describe_text();
+            a.fill_profile();
+            a.save_soon();
+        })
+    });
+
+    let app = App {
+        dir,
+        config,
+        notch,
+        notch_id: None,
+        settings: None,
+        profile: 0,
+        plugins: Vec::new(),
+        listening: 0,
+        hotkeys: None,
+        start_key: None,
+        stop_key: None,
+        _tray: None,
+        run: None,
+        size: PILL,
+        save_timer: Timer::default(),
+        grow_timer: Timer::default(),
+        focus_timer: Timer::default(),
+        run_timer: Timer::default(),
+        status_timer: Timer::default(),
+        permission_timer: Timer::default(),
+    };
+    app.apply_look();
+    app.notch.show()?;
+    APP.with(|a| *a.borrow_mut() = Some(app));
+    // The real window only exists once the event loop is running.
+    Timer::single_shot(Duration::ZERO, || with(App::finish_start));
+    Ok(())
+}
+
+pub fn shut_down() {
+    with(|a| {
+        if let Some(run) = &a.run {
+            run.stop.stop();
+        }
+        let _ = a.config.save(&a.dir);
+    });
+    APP.with(|a| a.borrow_mut().take());
+}
+
+impl App {
+    fn finish_start(&mut self) {
+        self.notch_id = platform::window_id(self.notch.window());
+        if let Some(id) = self.notch_id {
+            platform::style_notch(id);
+        }
+        self.place(self.size);
+
+        GlobalHotKeyEvent::set_event_handler(Some(|e: GlobalHotKeyEvent| {
+            if e.state() == HotKeyState::Pressed {
+                let id = e.id();
+                post(move |a| a.hotkey(id));
+            }
+        }));
+        self.hotkeys = GlobalHotKeyManager::new().ok();
+        self.register_start_key();
+        self._tray = make_tray();
+
+        if !self.config.welcomed {
+            plugins::install_examples(&self.dir);
+            self.open_settings(WELCOME_PAGE);
+        } else if self.config.hide_notch {
+            let _ = self.notch.hide();
+        }
+    }
+
+    // ---- The notch -------------------------------------------------------
+
+    fn place(&mut self, (w, h): (f32, f32)) {
+        self.size = (w, h);
+        let Some(id) = self.notch_id else { return };
+        let window = self.notch.window();
+        let scale = window.scale_factor();
+        let (left, top, width) = platform::screen(scale);
+        let (w, h) = ((w * scale).round(), ((h + platform::TOP_INSET) * scale).round());
+        let x = left + (width - w) / 2.0;
+        platform::place(window, id, x, top - (platform::TOP_INSET * scale).round(), w, h);
+    }
+
+    fn resize(&mut self, to: (f32, f32)) {
+        if !self.config.animations {
+            self.grow_timer.stop();
+            return self.place(to);
+        }
+        let (from, began) = (self.size, Instant::now());
+        self.grow_timer.start(TimerMode::Repeated, Duration::from_millis(8), move || {
+            with(|a| {
+                let t = (began.elapsed().as_secs_f32() / GROW.as_secs_f32()).min(1.0);
+                let eased = 1.0 - (1.0 - t).powi(3);
+                a.place((from.0 + (to.0 - from.0) * eased, from.1 + (to.1 - from.1) * eased));
+                if t >= 1.0 {
+                    a.grow_timer.stop();
+                }
+            })
+        });
+    }
+
+    fn show_notch(&mut self) {
+        if !self.notch.window().is_visible() {
+            let _ = self.notch.show();
+            self.place(self.size);
+        }
+    }
+
+    fn set_status(&mut self, text: &str) {
+        self.notch.set_status(text.into());
+        if !self.notch.get_expanded() {
+            let wanted = (text.chars().count() as f32 * 6.6 + 48.0).clamp(PILL.0, 460.0);
+            // Ignore tiny changes so the pill doesn't wobble while counting.
+            if (wanted - self.size.0).abs() > 12.0 || self.size.1 != PILL.1 {
+                self.resize((wanted, PILL.1));
+            }
+        }
+    }
+
+    /// Shows a message for a few seconds, then goes back to normal.
+    fn announce(&mut self, text: &str, problem: bool) {
+        self.show_notch();
+        self.notch.set_problem(problem);
+        self.set_status(text);
+        self.notch.set_message(text.into());
+        let time = Duration::from_secs(if problem { 7 } else { 3 });
+        self.status_timer.start(TimerMode::SingleShot, time, || {
+            with(|a| {
+                if a.run.is_none() {
+                    a.notch.set_problem(false);
+                    a.set_status(IDLE);
+                    a.describe_text();
+                    if a.config.hide_notch && !a.notch.get_expanded() {
+                        let _ = a.notch.hide();
+                    }
+                }
+            })
+        });
+    }
+
+    fn pill_clicked(&mut self) {
+        if self.run.is_some() { self.stop() } else { self.expand() }
+    }
+
+    fn expand(&mut self) {
+        self.show_notch();
+        self.notch.set_wpm(self.config.default_profile.typing.wpm as i32);
+        self.notch.set_expanded(true);
+        self.describe_text();
+        self.resize(PANEL);
+        self.notch.invoke_focus_editor();
+        // Close again when the user goes back to another app. Their text is kept.
+        let mut was_in_front = false;
+        self.focus_timer.start(TimerMode::Repeated, Duration::from_millis(400), move || {
+            with(|a| {
+                let in_front = platform::front().is_some_and(|f| a.is_notch(&f));
+                if was_in_front && !in_front {
+                    a.collapse();
+                }
+                was_in_front |= in_front;
+            })
+        });
+    }
+
+    fn collapse(&mut self) {
+        self.focus_timer.stop();
+        self.notch.invoke_leave_editor();
+        self.notch.set_expanded(false);
+        let status = self.notch.get_status();
+        self.set_status(&status);
+        if self.config.hide_notch && self.run.is_none() {
+            let _ = self.notch.hide();
+        }
+    }
+
+    fn is_notch(&self, front: &platform::Front) -> bool {
+        if cfg!(target_os = "macos") {
+            front.id == std::process::id() as isize && self.settings.is_none()
+        } else {
+            Some(front.id) == self.notch_id
+        }
+    }
+
+    /// "324 characters, about 1 min 10 s"
+    fn describe_text(&mut self) {
+        let count = self.notch.get_text().chars().count();
+        let message = if count == 0 {
+            "You can use {{date}}, {{time}}, {{day}}, {{clipboard}} and {{rand4}} in your text.".to_string()
+        } else {
+            let secs = (count as f32 * self.config.default_profile.typing.base_ms() / 1000.0).ceil() as u32;
+            let time = if secs < 60 { format!("{secs} s") } else { format!("{} min {} s", secs / 60, secs % 60) };
+            format!("{count} characters, about {time}")
+        };
+        self.notch.set_problem(false);
+        self.notch.set_message(message.into());
+    }
+
+    // ---- Typing ----------------------------------------------------------
+
+    fn hotkey(&mut self, id: u32) {
+        let is = |k: &Option<HotKey>| k.is_some_and(|k| k.id() == id);
+        if is(&self.stop_key) || (is(&self.start_key) && self.run.is_some()) {
+            self.stop();
+        } else if is(&self.start_key) {
+            self.start_from_notch();
+        }
+    }
+
+    fn start_from_notch(&mut self) {
+        let text = self.notch.get_text().to_string();
+        if text.is_empty() {
+            self.expand();
+            self.notch.set_message("Paste or type some text first.".into());
+            self.notch.set_problem(true);
+            return;
+        }
+        self.begin(text);
+    }
+
+    fn begin(&mut self, text: String) {
+        if self.run.is_some() {
+            return;
+        }
+        if !platform::can_type() {
+            return self.open_settings(WELCOME_PAGE);
+        }
+        self.status_timer.stop();
+        self.show_notch();
+        self.notch.set_problem(false);
+        self.notch.set_progress(0.0);
+        self.notch.set_busy(true);
+        self.run = Some(Run { stop: StopFlag::default(), text, seconds_left: self.config.start_delay, app: None });
+        if self.notch.get_expanded() {
+            self.collapse();
+        }
+        self.stop_key = self.config.stop_hotkey.parse::<HotKey>().ok().filter(|k| Some(*k) != self.start_key);
+        if let (Some(m), Some(k)) = (&self.hotkeys, self.stop_key) {
+            let _ = m.register(k);
+        }
+        self.tick();
+    }
+
+    /// Counts down, then waits until another window is in front.
+    fn tick(&mut self) {
+        let Some(run) = &mut self.run else { return };
+        if run.seconds_left > 0 {
+            let status = format!("Click where to type… {}", run.seconds_left);
+            run.seconds_left -= 1;
+            self.set_status(&status);
+            self.run_timer.start(TimerMode::SingleShot, Duration::from_secs(1), || with(App::tick));
+            return;
+        }
+        match platform::front() {
+            Some(f) if f.blocked => self.finish("That app runs as administrator, so Windows won't let NotchType type in it.", true),
+            Some(f) if !self.is_notch(&f) => self.launch(f),
+            _ => {
+                self.set_status("Click where to type…");
+                self.run_timer.start(TimerMode::SingleShot, Duration::from_millis(400), || with(App::tick));
+            }
+        }
+    }
+
+    fn launch(&mut self, front: platform::Front) {
+        let Some(run) = &mut self.run else { return };
+        let profile = self.config.profile_for(&front.app).clone();
+        run.app = Some(front.app.clone());
+        let (stop, text) = (run.stop.clone(), std::mem::take(&mut run.text));
+        let (config, dir) = (self.config.clone(), self.dir.clone());
+        self.set_status("Typing 0%");
+        std::thread::spawn(move || {
+            let mut rng = fastrand::Rng::new();
+            let clipboard = if placeholders::wants_clipboard(&text) {
+                arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            let mut text = placeholders::expand(&text, chrono::Local::now().naive_local(), &clipboard, &mut rng);
+            let mut runner = (!profile.plugins.is_empty())
+                .then(|| Runner::new(&config, &plugins::scan(&dir), &profile.plugins));
+            if let Some(r) = &mut runner {
+                text = r.change_text(text);
+            }
+            let text = plan::clean_text(&text);
+            let steps = plan::build(&text, &profile.typing, &mut rng, |c, _| runner.as_mut().map_or(0.0, |r| r.pause_after(c)));
+            let problem = runner.and_then(|r| r.problems.into_iter().next());
+            let mut keyboard = SystemKeyboard::new(front.id, profile.typing.vm_keys);
+            typer::run(&steps, &mut keyboard, &stop, |event| {
+                let problem = problem.clone();
+                post(move |a| a.typing_event(event, problem));
+            });
+        });
+    }
+
+    fn typing_event(&mut self, event: Event, plugin_problem: Option<String>) {
+        match event {
+            Event::Progress(p) => {
+                self.notch.set_progress(p as f32 / 100.0);
+                self.set_status(&format!("Typing {p}%"));
+            }
+            Event::Paused => self.set_status("Paused. Go back to your text to continue"),
+            Event::Resumed => self.set_status("Typing"),
+            Event::Finished => match plugin_problem {
+                Some(p) => self.finish(&format!("Done, but a plugin had a problem: {}", p.chars().take(80).collect::<String>()), true),
+                None => self.finish("Done", false),
+            },
+            Event::Stopped => self.finish("Stopped", false),
+            Event::Failed(message) => self.finish(&message, true),
+        }
+    }
+
+    fn stop(&mut self) {
+        let Some(run) = &self.run else { return };
+        run.stop.stop();
+        // Once the thread runs, it reports back when it has really stopped.
+        if run.app.is_none() {
+            self.finish("Stopped", false);
+        }
+    }
+
+    fn finish(&mut self, message: &str, problem: bool) {
+        self.run = None;
+        self.run_timer.stop();
+        if let (Some(m), Some(k)) = (&self.hotkeys, self.stop_key.take()) {
+            let _ = m.unregister(k);
+        }
+        self.notch.set_busy(false);
+        self.announce(message, problem);
+    }
+
+    // ---- Shortcuts -------------------------------------------------------
+
+    fn register_start_key(&mut self) {
+        self.unregister_start_key();
+        self.notch.set_start_key(shortcut::label(&self.config.start_hotkey).into());
+        let Some(manager) = &self.hotkeys else { return };
+        let key = self.config.start_hotkey.parse::<HotKey>().ok();
+        match key.filter(|k| manager.register(*k).is_ok()) {
+            Some(k) => self.start_key = Some(k),
+            None => {
+                let message = format!("Another app uses {}. Choose a different shortcut in Settings.", shortcut::label(&self.config.start_hotkey));
+                self.announce(&message, true);
+            }
+        }
+    }
+
+    fn unregister_start_key(&mut self) {
+        if let (Some(m), Some(k)) = (&self.hotkeys, self.start_key.take()) {
+            let _ = m.unregister(k);
+        }
+    }
+
+    fn listen(&mut self, which: i32) {
+        self.listening = which;
+        if which > 0 {
+            self.unregister_start_key();
+            self.shortcut_message("");
+        } else {
+            self.register_start_key();
+        }
+        self.fill_shortcuts();
+    }
+
+    fn shortcut_message(&self, text: &str) {
+        if let Some(s) = &self.settings {
+            s.set_shortcut_message(text.into());
+        }
+    }
+
+    fn shortcut_pressed(&mut self, text: &str, held: Held) {
+        let chosen = match shortcut::from_key(text, held) {
+            Ok(Some(s)) => s,
+            Ok(None) => return,
+            Err(message) => return self.shortcut_message(message),
+        };
+        let start = self.listening == 1;
+        let other = if start { &self.config.stop_hotkey } else { &self.config.start_hotkey };
+        if chosen == *other {
+            return self.shortcut_message("That is already your other shortcut.");
+        }
+        if start && matches!(chosen.as_str(), "Escape" | "Home" | "End" | "PageUp" | "PageDown") {
+            return self.shortcut_message("Other apps need that key. Try F1 to F12, or add Ctrl or Alt.");
+        }
+        let free = chosen.parse::<HotKey>().is_ok_and(|k| {
+            self.hotkeys.as_ref().is_none_or(|m| m.register(k).is_ok() && m.unregister(k).is_ok())
+        });
+        if !free {
+            return self.shortcut_message(&format!("Another app already uses {}. Try a different one.", shortcut::label(&chosen)));
+        }
+        if start {
+            self.config.start_hotkey = chosen;
+        } else {
+            self.config.stop_hotkey = chosen;
+        }
+        self.shortcut_message("");
+        self.listen(0);
+        self.save_soon();
+    }
+
+    // ---- Settings window -------------------------------------------------
+
+    fn open_settings(&mut self, page: i32) {
+        if self.notch.get_expanded() {
+            self.collapse();
+        }
+        if let Some(s) = &self.settings {
+            s.set_page(page);
+            let _ = s.show();
+            return;
+        }
+        let Ok(s) = SettingsWindow::new() else { return };
+        s.set_version(env!("CARGO_PKG_VERSION").into());
+        s.set_page(page);
+        s.on_page_changed(|| with(App::page_changed));
+        s.on_edited(|| with(App::read_settings));
+        s.on_select_profile(|i| {
+            with(|a| {
+                a.profile = i as usize;
+                a.fill_profile();
+            })
+        });
+        s.on_add_profile(|app| {
+            with(|a| {
+                if let Some(i) = a.config.add_profile(&app) {
+                    a.profile = i;
+                    a.fill_profile();
+                    a.save_soon();
+                }
+            })
+        });
+        s.on_remove_profile(|| {
+            with(|a| {
+                a.config.remove_profile(a.profile);
+                a.profile = 0;
+                a.fill_profile();
+                a.save_soon();
+            })
+        });
+        s.on_listen(|which| with(|a| a.listen(which)));
+        s.on_key(|e| {
+            // On a Mac, Slint reports Command as "control" and Control as "meta".
+            let mac = cfg!(target_os = "macos");
+            let m = &e.modifiers;
+            let (ctrl, command) = if mac { (m.meta, m.control) } else { (m.control, m.meta) };
+            with(|a| a.shortcut_pressed(&e.text, Held { ctrl, alt: m.alt, shift: m.shift, command }));
+        });
+        s.on_allow_plugin(|file, allow| with(|a| a.allow_plugin(&file, allow)));
+        s.on_use_plugin(|file, on| {
+            with(|a| {
+                let list = &mut a.config.profile_mut(a.profile).plugins;
+                list.retain(|f| f != file.as_str());
+                if on {
+                    list.push(file.into());
+                }
+                a.fill_profile();
+                a.save_soon();
+            })
+        });
+        s.on_open_plugin_folder(|| {
+            with(|a| {
+                let folder = plugins::folder(&a.dir);
+                let _ = std::fs::create_dir_all(&folder);
+                platform::open_folder(&folder);
+            })
+        });
+        s.on_reload_plugins(|| with(App::reload_plugins));
+        s.on_ask_permission(|| {
+            platform::ask_permission();
+            with(App::watch_permission);
+        });
+        s.on_practice(|| {
+            with(|a| a.begin("Hello! This is NotchType typing for you, with small pauses and the odd typo that gets fixed.".into()))
+        });
+        s.on_finish_welcome(|| close_settings());
+        s.window().on_close_requested(|| {
+            close_settings();
+            CloseRequestResponse::HideWindow
+        });
+        self.settings = Some(s);
+        self.profile = 0;
+        self.apply_look();
+        self.reload_plugins();
+        self.fill_shortcuts();
+        self.page_changed();
+        if let Some(s) = &self.settings {
+            s.set_needs_permission(!platform::can_type());
+            let _ = s.show();
+        }
+    }
+
+    fn page_changed(&mut self) {
+        if self.listening > 0 {
+            self.listen(0);
+        }
+        if let Some(s) = &self.settings {
+            let apps: Vec<SharedString> = platform::open_apps().into_iter().map(Into::into).collect();
+            s.set_open_apps(ModelRc::new(VecModel::from(apps)));
+        }
+    }
+
+    fn fill_profile(&mut self) {
+        let Some(s) = &self.settings else { return };
+        let names: Vec<SharedString> = std::iter::once(&self.config.default_profile)
+            .chain(&self.config.app_profiles)
+            .map(|p: &Profile| p.name.as_str().into())
+            .collect();
+        let p = self.config.profile(self.profile);
+        s.set_profiles(ModelRc::new(VecModel::from(names)));
+        s.set_profile_index(self.profile as i32);
+        s.set_wpm(p.typing.wpm as i32);
+        s.set_errors(p.typing.error_rate as i32);
+        s.set_natural(p.typing.realism);
+        s.set_code(p.typing.code_mode);
+        s.set_vm(p.typing.vm_keys);
+        s.set_boost(p.typing.boost_wpm as i32);
+        let rows: Vec<PluginRow> = self
+            .plugins
+            .iter()
+            .map(|x| PluginRow {
+                file: x.file.as_str().into(),
+                name: x.name.as_str().into(),
+                description: x.description.as_str().into(),
+                state: match x.status(&self.config) {
+                    Status::New => 0,
+                    Status::Changed => 1,
+                    Status::Allowed => 2,
+                },
+                on: p.plugins.contains(&x.file),
+            })
+            .collect();
+        s.set_plugins(ModelRc::new(VecModel::from(rows)));
+    }
+
+    fn fill_shortcuts(&self) {
+        let Some(s) = &self.settings else { return };
+        s.set_start_key(shortcut::label(&self.config.start_hotkey).into());
+        s.set_stop_key(shortcut::label(&self.config.stop_hotkey).into());
+        s.set_start_delay(self.config.start_delay as i32);
+        s.set_listening(self.listening);
+    }
+
+    /// Copies what the user changed in the settings window.
+    fn read_settings(&mut self) {
+        let Some(s) = &self.settings else { return };
+        let t = &mut self.config.profile_mut(self.profile).typing;
+        t.wpm = s.get_wpm() as u32;
+        t.error_rate = s.get_errors() as u32;
+        t.realism = s.get_natural();
+        t.code_mode = s.get_code();
+        t.vm_keys = s.get_vm();
+        t.boost_wpm = s.get_boost() as u32;
+        self.config.start_delay = s.get_start_delay() as u32;
+        self.config.animations = s.get_animations();
+        self.config.hide_notch = s.get_hide_notch();
+        self.config.theme = THEMES[(s.get_theme() as usize).min(THEMES.len() - 1)].into();
+        self.apply_look();
+        if self.config.hide_notch && self.run.is_none() {
+            let _ = self.notch.hide();
+        } else {
+            self.show_notch();
+        }
+        self.save_soon();
+    }
+
+    fn apply_look(&self) {
+        let index = THEMES.iter().position(|t| *t == self.config.theme).unwrap_or(0) as i32;
+        let notch = Theme::get(&self.notch);
+        notch.set_index(index);
+        notch.set_animations(self.config.animations);
+        if let Some(s) = &self.settings {
+            let theme = Theme::get(s);
+            theme.set_index(index);
+            theme.set_animations(self.config.animations);
+            s.set_theme(index);
+            s.set_animations(self.config.animations);
+            s.set_hide_notch(self.config.hide_notch);
+        }
+    }
+
+    fn reload_plugins(&mut self) {
+        self.plugins = plugins::scan(&self.dir);
+        self.fill_profile();
+    }
+
+    fn allow_plugin(&mut self, file: &str, allow: bool) {
+        // Read the file again, so the version allowed is the one on disk right now.
+        self.plugins = plugins::scan(&self.dir);
+        match self.plugins.iter().find(|p| p.file == file) {
+            Some(p) if allow => {
+                self.config.allowed_plugins.insert(p.file.clone(), p.fingerprint.clone());
+            }
+            _ => {
+                self.config.allowed_plugins.remove(file);
+            }
+        }
+        self.fill_profile();
+        self.save_soon();
+    }
+
+    fn watch_permission(&mut self) {
+        self.permission_timer.start(TimerMode::Repeated, Duration::from_secs(1), || {
+            with(|a| {
+                let allowed = platform::can_type();
+                if let Some(s) = &a.settings {
+                    s.set_needs_permission(!allowed);
+                }
+                if allowed || a.settings.is_none() {
+                    a.permission_timer.stop();
+                }
+            })
+        });
+    }
+
+    /// Waits until the user stops dragging a slider before writing the file.
+    fn save_soon(&mut self) {
+        self.save_timer.start(TimerMode::SingleShot, Duration::from_millis(600), || {
+            with(|a| {
+                if a.config.save(&a.dir).is_err() {
+                    a.announce("Your settings could not be saved.", true);
+                }
+            })
+        });
+    }
+}
+
+/// Closes the settings window and frees its memory.
+fn close_settings() {
+    // Not right away: the window may still be handling the click that closed it.
+    Timer::single_shot(Duration::ZERO, || {
+        with(|a| {
+            if a.listening > 0 {
+                a.listen(0);
+            }
+            if let Some(s) = a.settings.take() {
+                let _ = s.hide();
+            }
+            a.plugins = Vec::new();
+            if !a.config.welcomed {
+                a.config.welcomed = true;
+                a.save_soon();
+            }
+        })
+    });
+}
+
+fn make_tray() -> Option<TrayIcon> {
+    let menu = Menu::new();
+    let open = MenuItem::with_id("open", "Open NotchType", true, None);
+    let settings = MenuItem::with_id("settings", "Settings", true, None);
+    let quit = MenuItem::with_id("quit", "Quit", true, None);
+    menu.append_items(&[&open, &settings, &quit]).ok()?;
+    MenuEvent::set_event_handler(Some(std::sync::Arc::new(|e: MenuEvent| match e.id.0.as_str() {
+        "open" => post(App::expand),
+        "settings" => post(|a| a.open_settings(0)),
+        _ => {
+            let _ = slint::quit_event_loop();
+        }
+    })));
+    TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
+        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = e {
+            post(App::expand);
+        }
+    }));
+    TrayIconBuilder::new()
+        .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
+        .with_tooltip("NotchType")
+        .with_icon(Icon::from_rgba(draw_icon(), ICON as u32, ICON as u32).ok()?)
+        .build()
+        .ok()
+}
+
+const ICON: usize = 32;
+
+/// A light tile with the dark notch hanging from its top edge and a typing cursor.
+fn draw_icon() -> Vec<u8> {
+    let mut pixels = Vec::with_capacity(ICON * ICON * 4);
+    for y in 0..ICON {
+        for x in 0..ICON {
+            let corner = |v: usize| if v < 6 { 6 - v } else { v.saturating_sub(25) };
+            let outside = corner(x).pow(2) + corner(y).pow(2) > 42;
+            pixels.extend_from_slice(&match () {
+                _ if outside => [0, 0, 0, 0],
+                _ if y < 10 && (7..25).contains(&x) => [10, 10, 12, 255],
+                _ if (14..26).contains(&y) && (14..18).contains(&x) => [10, 10, 12, 255],
+                _ => [240, 112, 90, 255],
+            });
+        }
+    }
+    pixels
+}

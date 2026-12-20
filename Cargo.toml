@@ -7,11 +7,40 @@ description = "A small floating auto-typer for demos, tutorials, remote desktops
 build = "build.rs"
 
 [dependencies]
+arboard = { version = "3", default-features = false }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 fastrand = "2"
+global-hotkey = "0.11"
+raw-window-handle = "0.6"
 rhai = { version = "1.27.0", features = ["sync", "no_module", "no_time", "no_custom_syntax"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+slint = { version = "1.19", default-features = false, features = ["compat-1-2", "std", "backend-winit", "raw-window-handle-06", "accessibility"] }
+tray-icon = { version = "0.28", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# Drawing on the processor avoids loading the graphics driver, which costs a lot of RAM.
+slint = { version = "1.19", default-features = false, features = ["renderer-software"] }
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "libc", "NSRunningApplication", "NSScreen", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSArray", "NSGeometry"] }
+slint = { version = "1.19", default-features = false, features = ["renderer-femtovg"] }
+
+[build-dependencies]
+slint-build = "1.19"
+winresource = "0.1"
 
 [profile.release]
 opt-level = "s"
