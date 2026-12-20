@@ -171,12 +171,71 @@ mod tests {
         assert_eq!(play(&mut f, &StopFlag::default(), "abc").last(), Some(&Event::Failed("blocked".into())));
     }
 
+    /// Types for a few seconds at each speed. The runs overlap to save time.
     #[test]
-    fn real_time_matches_the_chosen_speed() {
-        let plan = steps(&"a".repeat(60), 300);
-        let start = Instant::now();
-        run(&plan, &mut Fake::default(), &StopFlag::default(), |_| {});
-        let secs = start.elapsed().as_secs_f32();
-        assert!((secs - 2.4).abs() < 0.15, "took {secs}");
+    fn real_time_is_within_3_percent_of_the_chosen_speed() {
+        let sentence = "The quick brown fox jumps, then it naps. ";
+        std::thread::scope(|scope| {
+            for (wpm, natural) in [60, 120, 300].into_iter().flat_map(|w| [(w, false), (w, true)]) {
+                scope.spawn(move || {
+                    // Eight seconds of typing: long enough for the natural pauses to even out.
+                    let text: String = sentence.chars().cycle().take(wpm as usize * 5 * 8 / 60).collect();
+                    let o = TypingOptions { wpm, realism: natural, error_rate: if natural { 4 } else { 0 }, ..Default::default() };
+                    let plan = build(&text, &o, &mut fastrand::Rng::with_seed(1), |_, _| 0.0);
+                    let start = Instant::now();
+                    run(&plan, &mut Fake::default(), &StopFlag::default(), |_| {});
+                    let real = text.len() as f32 / 5.0 / (start.elapsed().as_secs_f32() / 60.0);
+                    println!("set {wpm}, natural {natural}: {real:.1}");
+                    assert!((real / wpm as f32 - 1.0).abs() < 0.03, "{wpm} words per minute (natural: {natural}) gave {real}");
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn very_long_text_is_typed_to_the_end() {
+        let text = "The quick brown fox.\n".repeat(5_000);
+        let mut plan = steps(&text, 600);
+        plan.iter_mut().for_each(|s| s.wait_ms = 0.0);
+        let (mut f, mut events) = (Fake::default(), Vec::new());
+        run(&plan, &mut f, &StopFlag::default(), |e| events.push(e));
+        assert_eq!(f.keys.len(), text.chars().count());
+        // Progress goes 1, 2, 3 ... 100, then the run ends.
+        let expected: Vec<Event> = (1..=100).map(Event::Progress).chain([Event::Finished]).collect();
+        assert_eq!(events, expected);
+    }
+
+    /// Presses Stop after a moment and returns how long the run took to end.
+    fn stop_during(mut f: Fake, plan: &[Step]) -> (Duration, usize, Vec<Event>) {
+        let (stop, mut events) = (StopFlag::default(), Vec::new());
+        let button = stop.clone();
+        let presser = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            let pressed = Instant::now();
+            button.stop();
+            pressed
+        });
+        run(plan, &mut f, &stop, |e| events.push(e));
+        let ended = Instant::now();
+        (ended.saturating_duration_since(presser.join().unwrap()), f.keys.len(), events)
+    }
+
+    #[test]
+    fn stop_works_in_the_middle_of_a_long_pause() {
+        let mut plan = steps("ab", 600);
+        plan[0].wait_ms = 30_000.0;
+        let (delay, keys, events) = stop_during(Fake::default(), &plan);
+        assert!(delay < Duration::from_millis(250), "took {delay:?}");
+        assert_eq!(keys, 1);
+        assert_eq!(events.last(), Some(&Event::Stopped));
+    }
+
+    #[test]
+    fn stop_works_while_paused_for_another_window() {
+        let away = Fake { not_ready: 2..usize::MAX, ..Default::default() };
+        let (delay, keys, events) = stop_during(away, &steps("abc", 600));
+        assert!(delay < Duration::from_millis(250), "took {delay:?}");
+        assert_eq!(keys, 1);
+        assert_eq!(events[events.len() - 2..], [Event::Paused, Event::Stopped]);
     }
 }

@@ -326,6 +326,47 @@ mod tests {
         }
     }
 
+    /// Every option that changes which keys are pressed, at its most extreme.
+    fn busy() -> TypingOptions {
+        TypingOptions { error_rate: MAX_ERROR_RATE, realism: true, ..Default::default() }
+    }
+
+    #[test]
+    fn very_long_text_arrives_complete() {
+        let text = "The quick brown fox, aged 7, jumps.\n    It naps afterwards!\n\n".repeat(4_000);
+        for code_mode in [false, true] {
+            let steps = plan(&text, &TypingOptions { code_mode, ..busy() });
+            assert!(replay(&steps, code_mode) == text, "code mode {code_mode} changed the text");
+            assert_eq!(steps.iter().filter(|s| s.counts).count(), text.chars().count());
+        }
+    }
+
+    #[test]
+    fn unusual_characters_arrive_unchanged() {
+        for text in [
+            "...!!!???,,,;;;:::",
+            "(){}[]<>\"'`~@#$%^&*-_=+|\\/",
+            "— – … « » „ “ ” ¿ ¡",
+            "😀 👍🏽 👨‍👩‍👧‍👦 🇧🇩 ❤️",
+            "আমি বাংলায় লিখি।",
+            "Привет, мир! Γειά σου.",
+            "こんにちは、世界。你好，世界！안녕하세요",
+            "مرحبا بالعالم، שלום עולם",
+            "e\u{301} is not é",
+        ] {
+            for o in [plain(), busy()] {
+                let steps = plan(text, &o);
+                assert_eq!(replay(&steps, false), text);
+                assert!(steps.iter().all(|s| s.wait_ms.is_finite() && s.wait_ms >= 0.0), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn empty_text_presses_nothing() {
+        assert!(plan("", &busy()).is_empty());
+    }
+
     #[test]
     fn the_pause_comes_after_the_full_stop() {
         let o = TypingOptions { realism: true, ..plain() };
