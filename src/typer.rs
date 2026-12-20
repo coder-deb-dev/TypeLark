@@ -205,17 +205,25 @@ mod tests {
         assert_eq!(events, expected);
     }
 
-    /// Presses Stop after a moment and returns how long the run took to end.
-    fn stop_during(mut f: Fake, plan: &[Step]) -> (Duration, usize, Vec<Event>) {
+    /// Presses Stop a moment after `during` happens. Returns how long the run took to end.
+    fn stop_during(during: Event, mut f: Fake, plan: &[Step]) -> (Duration, usize, Vec<Event>) {
         let (stop, mut events) = (StopFlag::default(), Vec::new());
         let button = stop.clone();
+        let (happened, wait) = std::sync::mpsc::channel();
         let presser = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(100));
+            wait.recv().unwrap();
+            std::thread::sleep(Duration::from_millis(60));
             let pressed = Instant::now();
             button.stop();
             pressed
         });
-        run(plan, &mut f, &stop, |e| events.push(e));
+        run(plan, &mut f, &stop, |e| {
+            if e == during {
+                happened.send(()).unwrap();
+            }
+            events.push(e);
+        });
+        drop(happened);
         let ended = Instant::now();
         (ended.saturating_duration_since(presser.join().unwrap()), f.keys.len(), events)
     }
@@ -224,7 +232,7 @@ mod tests {
     fn stop_works_in_the_middle_of_a_long_pause() {
         let mut plan = steps("ab", 600);
         plan[0].wait_ms = 30_000.0;
-        let (delay, keys, events) = stop_during(Fake::default(), &plan);
+        let (delay, keys, events) = stop_during(Event::Progress(50), Fake::default(), &plan);
         assert!(delay < Duration::from_millis(250), "took {delay:?}");
         assert_eq!(keys, 1);
         assert_eq!(events.last(), Some(&Event::Stopped));
@@ -233,7 +241,7 @@ mod tests {
     #[test]
     fn stop_works_while_paused_for_another_window() {
         let away = Fake { not_ready: 2..usize::MAX, ..Default::default() };
-        let (delay, keys, events) = stop_during(away, &steps("abc", 600));
+        let (delay, keys, events) = stop_during(Event::Paused, away, &steps("abc", 600));
         assert!(delay < Duration::from_millis(250), "took {delay:?}");
         assert_eq!(keys, 1);
         assert_eq!(events[events.len() - 2..], [Event::Paused, Event::Stopped]);
