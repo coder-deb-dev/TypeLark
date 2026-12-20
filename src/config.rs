@@ -67,10 +67,7 @@ impl Config {
     /// The profile for an app, or the default one when it has none.
     pub fn profile_for(&self, app: &str) -> &Profile {
         let key = app_key(app);
-        self.app_profiles
-            .iter()
-            .find(|p| !key.is_empty() && p.app == key)
-            .unwrap_or(&self.default_profile)
+        self.app_profiles.iter().find(|p| !key.is_empty() && p.app == key).unwrap_or(&self.default_profile)
     }
 
     /// Index 0 is the default profile; app profiles follow.
@@ -130,9 +127,7 @@ impl Config {
                     Self::default()
                 }
             },
-            Err(_) => std::fs::read_to_string(dir.join("settings.ini"))
-                .map(|ini| Self::from_version_1(&ini))
-                .unwrap_or_default(),
+            Err(_) => std::fs::read_to_string(dir.join("settings.ini")).map(|ini| Self::from_version_1(&ini)).unwrap_or_default(),
         }
     }
 
@@ -243,7 +238,9 @@ mod tests {
 
     #[test]
     fn version_1_settings_are_imported_without_code_mode() {
-        let c = Config::from_version_1("[typing]\nwpm=65\nstart_delay=3\nspeed_ramp_enabled=true\nspeed_ramp_wpm=2\nspeed_ramp_interval_sec=15\n[style]\ncode=true\n");
+        let c = Config::from_version_1(
+            "[typing]\nwpm=65\nstart_delay=3\nspeed_ramp_enabled=true\nspeed_ramp_wpm=2\nspeed_ramp_interval_sec=15\n[style]\ncode=true\n",
+        );
         let t = &c.default_profile.typing;
         assert_eq!((t.wpm, t.boost_wpm, t.boost_every_secs, t.code_mode), (65, 2, 15, false));
     }

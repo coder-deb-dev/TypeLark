@@ -13,9 +13,38 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        include:
+          # crt-static puts Microsoft's runtime inside the program, as in a real release.
+          - os: windows-latest
+            rustflags: -C target-feature=+crt-static
+          - os: macos-latest
+            rustflags: ""
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
       - uses: actions/checkout@v5
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the formatting
+        run: cargo fmt --check
+      - name: Look for likely mistakes
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Run the tests
         run: cargo test --locked
+      - name: Build the app
+        run: cargo build --release --locked
+      - name: Pack the app
+        shell: bash
+        # The tar file keeps the Mac program marked as runnable, which a plain upload loses.
+        run: |
+          mkdir dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/notchtype.exe dist/
+          else
+            tar -czf dist/notchtype-macos.tar.gz -C target/release notchtype
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: notchtype-${{ runner.os }}
+          path: dist
+          if-no-files-found: error

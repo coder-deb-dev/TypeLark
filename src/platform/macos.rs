@@ -172,7 +172,9 @@ mod tests {
 
     #[test]
     fn us_keys_match_apple_key_codes() {
-        for (c, code, shift) in [('a', 0, false), ('b', 11, false), ('1', 18, false), ('L', 37, true), ('?', 44, true), (' ', 49, false), ('~', 50, true)] {
+        for (c, code, shift) in
+            [('a', 0, false), ('b', 11, false), ('1', 18, false), ('L', 37, true), ('?', 44, true), (' ', 49, false), ('~', 50, true)]
+        {
             assert_eq!(us_key(c), Some((code, shift)), "{c}");
         }
         assert_eq!(us_key('é'), None);

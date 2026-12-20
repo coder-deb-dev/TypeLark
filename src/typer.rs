@@ -116,9 +116,10 @@ mod tests {
             }
             self.keys.push(key);
             if let Some((n, flag)) = &self.stop_at
-                && self.keys.len() == *n {
-                    flag.stop();
-                }
+                && self.keys.len() == *n
+            {
+                flag.stop();
+            }
             Ok(())
         }
         fn ready(&mut self) -> bool {

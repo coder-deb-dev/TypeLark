@@ -224,8 +224,17 @@ mod tests {
     #[test]
     fn dangerous_things_do_not_exist() {
         for attempt in [
-            "open(\"C:/secret.txt\")", "read_file(\"x\")", "File::open(\"x\")", "system(\"calc\")", "exec(\"calc\")",
-            "http_get(\"http://x\")", "clipboard()", "sleep(60)", "sleep(60.0)", "eval(\"1\")", "import \"other\" as o;",
+            "open(\"C:/secret.txt\")",
+            "read_file(\"x\")",
+            "File::open(\"x\")",
+            "system(\"calc\")",
+            "exec(\"calc\")",
+            "http_get(\"http://x\")",
+            "clipboard()",
+            "sleep(60)",
+            "sleep(60.0)",
+            "eval(\"1\")",
+            "import \"other\" as o;",
         ] {
             let mut r = runner(&format!("fn change_text(t) {{ {attempt}; \"ran\" }}"));
             assert_eq!(r.change_text("safe".into()), "safe", "{attempt}");

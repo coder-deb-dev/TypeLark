@@ -48,15 +48,7 @@ pub struct TypingOptions {
 
 impl Default for TypingOptions {
     fn default() -> Self {
-        Self {
-            wpm: 95,
-            error_rate: 4,
-            realism: true,
-            code_mode: false,
-            vm_keys: false,
-            boost_wpm: 0,
-            boost_every_secs: 40,
-        }
+        Self { wpm: 95, error_rate: 4, realism: true, code_mode: false, vm_keys: false, boost_wpm: 0, boost_every_secs: 40 }
     }
 }
 
@@ -76,20 +68,47 @@ impl TypingOptions {
 }
 
 pub fn clean_text(text: &str) -> String {
-    text.replace("\r\n", "\n")
-        .replace('\r', "\n")
-        .replace('\t', "    ")
+    text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ")
 }
 
 fn neighbours(c: char) -> &'static str {
     match c {
-        'a' => "qwsz", 'b' => "vghn", 'c' => "xdfv", 'd' => "serfcx", 'e' => "wsdr",
-        'f' => "dgrtcv", 'g' => "fhtybv", 'h' => "gjyubn", 'i' => "uojk", 'j' => "hukinm",
-        'k' => "jilom", 'l' => "kop", 'm' => "njk", 'n' => "bhjm", 'o' => "ipkl",
-        'p' => "ol", 'q' => "wa", 'r' => "etdf", 's' => "awedxz", 't' => "ryfg",
-        'u' => "yihj", 'v' => "cfgb", 'w' => "qeas", 'x' => "zsdc", 'y' => "tuhg",
-        'z' => "asx", '0' => "9", '1' => "2", '2' => "13", '3' => "24", '4' => "35",
-        '5' => "46", '6' => "57", '7' => "68", '8' => "79", '9' => "80",
+        'a' => "qwsz",
+        'b' => "vghn",
+        'c' => "xdfv",
+        'd' => "serfcx",
+        'e' => "wsdr",
+        'f' => "dgrtcv",
+        'g' => "fhtybv",
+        'h' => "gjyubn",
+        'i' => "uojk",
+        'j' => "hukinm",
+        'k' => "jilom",
+        'l' => "kop",
+        'm' => "njk",
+        'n' => "bhjm",
+        'o' => "ipkl",
+        'p' => "ol",
+        'q' => "wa",
+        'r' => "etdf",
+        's' => "awedxz",
+        't' => "ryfg",
+        'u' => "yihj",
+        'v' => "cfgb",
+        'w' => "qeas",
+        'x' => "zsdc",
+        'y' => "tuhg",
+        'z' => "asx",
+        '0' => "9",
+        '1' => "2",
+        '2' => "13",
+        '3' => "24",
+        '4' => "35",
+        '5' => "46",
+        '6' => "57",
+        '7' => "68",
+        '8' => "79",
+        '9' => "80",
         _ => "",
     }
 }
@@ -105,10 +124,9 @@ pub fn typo_for(c: char, rng: &mut fastrand::Rng) -> Option<char> {
 }
 
 const COMMON_WORDS: &[&str] = &[
-    "a", "i", "is", "it", "to", "of", "in", "on", "at", "by", "or", "be", "do", "so", "if",
-    "as", "we", "he", "my", "no", "up", "the", "and", "for", "are", "but", "not", "you", "all",
-    "can", "has", "had", "was", "one", "our", "out", "his", "her", "who", "how", "that", "this",
-    "with", "have", "from", "they", "will", "your", "when", "what", "than", "them", "then",
+    "a", "i", "is", "it", "to", "of", "in", "on", "at", "by", "or", "be", "do", "so", "if", "as", "we", "he", "my", "no", "up", "the",
+    "and", "for", "are", "but", "not", "you", "all", "can", "has", "had", "was", "one", "our", "out", "his", "her", "who", "how", "that",
+    "this", "with", "have", "from", "they", "will", "your", "when", "what", "than", "them", "then",
 ];
 
 fn between(rng: &mut fastrand::Rng, lo: f32, hi: f32) -> f32 {
@@ -149,12 +167,7 @@ fn familiar(chars: &[char]) -> Vec<bool> {
 }
 
 /// Builds the keystrokes for `text`. `extra` returns added milliseconds from plugins.
-pub fn build(
-    text: &str,
-    opts: &TypingOptions,
-    rng: &mut fastrand::Rng,
-    mut extra: impl FnMut(char, usize) -> f32,
-) -> Vec<Step> {
+pub fn build(text: &str, opts: &TypingOptions, rng: &mut fastrand::Rng, mut extra: impl FnMut(char, usize) -> f32) -> Vec<Step> {
     let chars: Vec<char> = text.chars().collect();
     let base = opts.base_ms();
     let known = if opts.realism { familiar(&chars) } else { Vec::new() };
@@ -169,13 +182,15 @@ pub fn build(
         }
         in_indent = false;
 
-        if opts.error_rate > 0 && rng.f32() * 100.0 < opts.error_rate as f32
-            && let Some(wrong) = typo_for(c, rng) {
-                let notice = between(rng, 50.0, 110.0);
-                let fix = between(rng, 35.0, 70.0);
-                steps.push(Step { key: Key::Char(wrong), wait_ms: notice, counts: false, fixed: false });
-                steps.push(Step { key: Key::Backspace, wait_ms: fix, counts: false, fixed: false });
-            }
+        if opts.error_rate > 0
+            && rng.f32() * 100.0 < opts.error_rate as f32
+            && let Some(wrong) = typo_for(c, rng)
+        {
+            let notice = between(rng, 50.0, 110.0);
+            let fix = between(rng, 35.0, 70.0);
+            steps.push(Step { key: Key::Char(wrong), wait_ms: notice, counts: false, fixed: false });
+            steps.push(Step { key: Key::Backspace, wait_ms: fix, counts: false, fixed: false });
+        }
 
         let mut wait = base;
         if opts.realism {
@@ -259,7 +274,9 @@ mod tests {
         for s in steps {
             match s.key {
                 Key::Char(c) => out.push(c),
-                Key::Backspace => { out.pop(); }
+                Key::Backspace => {
+                    out.pop();
+                }
                 Key::Enter => {
                     let line = out.rsplit('\n').next().unwrap_or("").to_string();
                     out.push('\n');

@@ -4,7 +4,7 @@ use notchtype::plan::Key;
 use notchtype::typer::Keyboard;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ptr::{null, null_mut};
-use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, RECT};
+use windows_sys::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED, GetLastError, HANDLE, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows_sys::Win32::System::Threading::{
@@ -83,8 +83,7 @@ pub fn open_apps() -> Vec<String> {
     pids.sort_unstable();
     pids.dedup();
     let hidden = ["applicationframehost", "textinputhost", "systemsettings", ""];
-    let mut names: Vec<String> =
-        pids.into_iter().filter_map(describe).map(|d| d.0).filter(|n| !hidden.contains(&n.as_str())).collect();
+    let mut names: Vec<String> = pids.into_iter().filter_map(describe).map(|d| d.0).filter(|n| !hidden.contains(&n.as_str())).collect();
     names.sort();
     names.dedup();
     names
@@ -257,9 +256,7 @@ impl Keyboard for SystemKeyboard {
     }
 
     fn ready(&mut self) -> bool {
-        let held = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-            .iter()
-            .any(|k| unsafe { GetAsyncKeyState(*k as i32) } < 0);
+        let held = [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].iter().any(|k| unsafe { GetAsyncKeyState(*k as i32) } < 0);
         !held && unsafe { GetForegroundWindow() } as isize == self.target
     }
 }

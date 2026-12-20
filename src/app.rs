@@ -413,8 +413,7 @@ impl App {
                 String::new()
             };
             let mut text = placeholders::expand(&text, chrono::Local::now().naive_local(), &clipboard, &mut rng);
-            let mut runner = (!profile.plugins.is_empty())
-                .then(|| Runner::new(&config, &plugins::scan(&dir), &profile.plugins));
+            let mut runner = (!profile.plugins.is_empty()).then(|| Runner::new(&config, &plugins::scan(&dir), &profile.plugins));
             if let Some(r) = &mut runner {
                 text = r.change_text(text);
             }
@@ -475,7 +474,8 @@ impl App {
         match key.filter(|k| manager.register(*k).is_ok()) {
             Some(k) => self.start_key = Some(k),
             None => {
-                let message = format!("Another app uses {}. Choose a different shortcut in Settings.", shortcut::label(&self.config.start_hotkey));
+                let message =
+                    format!("Another app uses {}. Choose a different shortcut in Settings.", shortcut::label(&self.config.start_hotkey));
                 self.announce(&message, true);
             }
         }
@@ -518,9 +518,8 @@ impl App {
         if start && matches!(chosen.as_str(), "Escape" | "Home" | "End" | "PageUp" | "PageDown") {
             return self.shortcut_message("Other apps need that key. Try F1 to F12, or add Ctrl or Alt.");
         }
-        let free = chosen.parse::<HotKey>().is_ok_and(|k| {
-            self.hotkeys.as_ref().is_none_or(|m| m.register(k).is_ok() && m.unregister(k).is_ok())
-        });
+        let free =
+            chosen.parse::<HotKey>().is_ok_and(|k| self.hotkeys.as_ref().is_none_or(|m| m.register(k).is_ok() && m.unregister(k).is_ok()));
         if !free {
             return self.shortcut_message(&format!("Another app already uses {}. Try a different one.", shortcut::label(&chosen)));
         }
