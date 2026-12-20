@@ -19,6 +19,8 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 const THEMES: [&str; 4] = ["Midnight", "Paper", "Ocean", "Forest"];
 const PILL: (f32, f32) = (180.0, 32.0);
 const PANEL: (f32, f32) = (600.0, 250.0);
+/// How long to wait for the user to click into a window after the countdown.
+const CHOOSE_WINDOW: Duration = Duration::from_secs(15);
 const GROW: Duration = Duration::from_millis(170);
 const IDLE: &str = "NotchType";
 const WELCOME_PAGE: i32 = 5;
@@ -45,6 +47,8 @@ struct Run {
     stop: StopFlag,
     text: String,
     seconds_left: u32,
+    /// When the countdown ended without another window in front.
+    waiting_since: Option<Instant>,
     /// Set once the typing thread has started.
     app: Option<String>,
 }
@@ -358,7 +362,7 @@ impl App {
         self.notch.set_problem(false);
         self.notch.set_progress(0.0);
         self.notch.set_busy(true);
-        self.run = Some(Run { stop: StopFlag::default(), text, seconds_left: self.config.start_delay, app: None });
+        self.run = Some(Run { stop: StopFlag::default(), text, seconds_left: self.config.start_delay, waiting_since: None, app: None });
         if self.notch.get_expanded() {
             self.close_panel();
         }
@@ -383,6 +387,11 @@ impl App {
             Some(f) if f.blocked => self.finish("That app runs as administrator, so Windows won't let NotchType type in it.", true),
             Some(f) if !self.is_notch(&f) => self.launch(f),
             _ => {
+                // Giving up matters: otherwise a click much later would start the typing.
+                let Some(run) = &mut self.run else { return };
+                if run.waiting_since.get_or_insert_with(Instant::now).elapsed() > CHOOSE_WINDOW {
+                    return self.finish("Stopped. Click into an app after pressing Start", false);
+                }
                 self.set_status("Click where to type…");
                 self.run_timer.start(TimerMode::SingleShot, Duration::from_millis(400), || with(App::tick));
             }
