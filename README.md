@@ -1,50 +1,54 @@
 # NotchType
 
-A floating, always-on-top notch auto-typer for **Windows** and **macOS** with realistic human typing rhythm, customizable notch colors, hover-to-open animations, and a built-in Python plugin system.
+A small notch at the top of your screen that types text for you, one key at a time, into any app. For **Windows** and **macOS**.
+
+Useful for live demos and recorded tutorials, for virtual machines and remote desktops where pasting doesn't work, and for people who find typing hard or painful.
+
+This is a rewrite in Rust of the original [NotchType by ShawonPaul7](https://github.com/ShawonPaul7/NotchType). The idea, the look and the typing rhythm come from that project.
 
 ## Features
 
-- **Floating Top-Center Notch** — Rests as a sleek blank pill at the top center of your screen and smoothly expands when hovered.
-- **Customizable Notch Color** — Defaults to obsidian black (`#0A0A0C`) with preset swatches and a full custom color picker.
-- **Humanized & High-Speed Typing** — Adjustable WPM, typo/error rate, realistic punctuation pauses, and start delay, plus presets (`Human`, `Robot`, `Turbo`).
-- **Global Hotkeys** — Press `F8` to start typing into any focused window and `Esc` to stop immediately.
-- **Python Plugin System** — Includes built-in plugins (*Smart IDE Code Typer*, *Dynamic Variables*, *Natural Essay Rhythm*) and an in-app editor for custom plugins.
+- **The notch.** Click it, paste your text, press `F8`, and click where the text should go. Press `Esc` to stop before the next letter.
+- **Your own shortcuts.** Change both keys in Settings. `Esc` is only taken while NotchType is typing.
+- **Settings for each app.** Type slowly with the odd corrected typo in a chat app, and fast without any in a code editor.
+- **Pauses by itself** when you switch windows or hold Ctrl, Alt, Shift or the Windows key, and continues when you come back.
+- **Code editor mode** for editors that indent new lines by themselves, and **virtual machine mode** for windows that only understand real key codes.
+- **Placeholders:** `{{date}}`, `{{time}}`, `{{day}}`, `{{clipboard}}` and `{{rand4}}` (four random digits).
+- **Restricted plugins.** Small scripts that can change the text or its rhythm, but can't open files, go online or read your clipboard. None runs until you allow it. See [Writing a plugin](docs/PLUGINS.md).
+- **Four themes**, smooth animations you can turn off, and an icon near the clock.
+- **Private.** No accounts, no tracking, no internet access at all. The text you paste is never saved to disk.
 
-## Download & Install (Windows & macOS)
+## Install
 
-Download the latest release from the **[Releases](https://github.com/ShawonPaul7/NotchType/releases)** page:
+Get the latest version from the [Releases page](../../releases).
 
-- **Windows:** Download `NotchType-Windows.exe` and double-click to run (no installer required).
-- **macOS (Recommended — 1-line install, no Gatekeeper warning):** Run in Terminal:
-  ```bash
-  curl -fsSL https://raw.githubusercontent.com/ShawonPaul7/NotchType/main/install_macos.sh | bash
-  ```
-- **macOS (Manual download):** Download `NotchType-macOS.dmg`, open it, and drag **NotchType** into **Applications**.
-  - **First launch (Gatekeeper warning):** Because NotchType is an open-source build without paid Apple Developer notarization, macOS may say it cannot verify the app is free of malware when downloaded through a browser. Open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to NotchType — or run `xattr -cr /Applications/NotchType.app` once in Terminal.
-  - On first launch, macOS requires **Accessibility** and **Input Monitoring** permissions (*System Settings → Privacy & Security*) so global hotkeys and typing work across apps.
+**Windows:** download `NotchType-Windows.exe` and open it. There is nothing to install. Windows may warn about an unknown publisher, because the program isn't signed with a paid certificate. Choose **More info**, then **Run anyway**.
 
-## Run from Source
+**macOS:** open `NotchType-macOS.dmg` and drag NotchType to Applications. If your Mac refuses to open it, go to **System Settings > Privacy & Security** and choose **Open Anyway**. The welcome guide then helps you switch on **Accessibility**, which macOS requires for any app that types. Input Monitoring is no longer needed.
 
-```bash
-python -m venv .venv
-# Windows
-.venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
+To remove it, delete the program and its settings folder: `%APPDATA%\NotchType` on Windows, `~/Library/Application Support/NotchType` on a Mac.
 
-pip install -r requirements.txt
-python main.py
+## Compared with the original
+
+<!-- BENCHMARK -->
+
+## Build it yourself
+
+Install [Rust](https://rustup.rs), then:
+
+```
+cargo test
+cargo build --release
 ```
 
-## Build Locally
+The program appears in `target/release`. `docs/AUDIT.md` describes what was measured and changed, and `legacy/` holds the original Python version.
 
-- **Windows:** Run `build_windows.bat` (outputs `dist/NotchType.exe`)
-- **macOS:** Run `./build_macos.sh` (outputs `dist/NotchType.app`)
+## Responsible use
 
-## Disclaimer
+Please follow the rules of your school, workplace and the websites you use; some don't allow automated typing. NotchType is not made for cheating or for getting around systems that check whether a person is typing. [DISCLAIMER.md](DISCLAIMER.md) has the details.
 
-NotchType is provided **"as is"** with no warranties of any kind. The owner and contributors are **not responsible or liable** for anything you do with this application, any modifications you make to it, any custom or third-party plugins you add or run, or any damages, losses, or consequences arising from its use. See [DISCLAIMER.md](DISCLAIMER.md) for full details.
+## Credits and license
 
-## License
+Original NotchType by [ShawonPaul7](https://github.com/ShawonPaul7) and the NotchType contributors. This version by Coder-DEB. Both are under the [MIT License](LICENSE).
 
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
+The interface is [made with Slint](https://slint.dev), used under its royalty-free license.
