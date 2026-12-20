@@ -47,6 +47,15 @@ pub fn label(shortcut: &str) -> String {
     shortcut.replace("Super", command).replace("Escape", "Esc")
 }
 
+/// The label for Settings. On most Macs, F1 to F12 control the screen and
+/// music unless Fn is held, so pressing F8 alone would seem to do nothing.
+pub fn label_with_help(shortcut: &str, mac: bool) -> String {
+    let name = label(shortcut);
+    let last = shortcut.rsplit('+').next().unwrap_or("");
+    let function_key = last.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok());
+    if mac && function_key { format!("{name} (or Fn+{name})") } else { name }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +68,14 @@ mod tests {
         assert_eq!(from_key("\u{1b}", Held::default()), Ok(Some("Escape".into())));
         assert_eq!(from_key("\u{11}", Held::default()), Ok(None));
         assert_eq!(label("Ctrl+Escape"), "Ctrl+Esc");
+    }
+
+    #[test]
+    fn macs_explain_the_fn_key() {
+        assert_eq!(label_with_help("F8", true), "F8 (or Fn+F8)");
+        assert_eq!(label_with_help("F8", false), "F8");
+        assert_eq!(label_with_help("Escape", true), "Esc");
+        assert_eq!(label_with_help("Ctrl+F", true), "Ctrl+F");
     }
 
     #[test]

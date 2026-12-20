@@ -89,14 +89,61 @@ pub fn can_type() -> bool {
 }
 
 /// Shows Apple's own prompt and opens the right page of System Settings.
-pub fn ask_permission() {
+/// Returns false if the page could not be opened.
+pub fn ask_permission() -> bool {
     unsafe { CGRequestPostEventAccess() };
     let page = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-    let _ = std::process::Command::new("open").arg(page).spawn();
+    open(page.as_ref())
 }
 
-pub fn open_folder(path: &std::path::Path) {
-    let _ = std::process::Command::new("open").arg(path).spawn();
+/// Returns false if the folder could not be opened.
+pub fn open_folder(path: &std::path::Path) -> bool {
+    open(path.as_ref())
+}
+
+fn open(what: &std::ffi::OsStr) -> bool {
+    std::process::Command::new("open").arg(what).status().is_ok_and(|s| s.success())
+}
+
+/// A copy run from the dmg, or from a hidden folder macOS moved it to, can't
+/// keep its Accessibility permission.
+pub fn location_problem() -> Option<&'static str> {
+    let path = std::env::current_exe().ok()?;
+    is_temporary_copy(&path.to_string_lossy()).then_some("Move NotchType into Applications, then open it there")
+}
+
+fn is_temporary_copy(path: &str) -> bool {
+    path.contains("/AppTranslocation/") || path.starts_with("/Volumes/NotchType")
+}
+
+/// Why typing is paused, when it isn't simply because another app is in front.
+pub fn why_paused(target: isize) -> Option<&'static str> {
+    let flags = unsafe { CGEventSourceFlagsState(1) };
+    pause_reason(can_type(), flags, front().is_some_and(|f| f.id == target))
+}
+
+fn pause_reason(trusted: bool, flags: u64, in_front: bool) -> Option<&'static str> {
+    if !trusted {
+        Some("Paused. Turn on Accessibility for NotchType to continue")
+    } else if in_front && keys_held(flags) {
+        Some("Paused. Let go of Shift, Control, Option and Command")
+    } else {
+        None
+    }
+}
+
+fn keys_held(flags: u64) -> bool {
+    flags & HELD != 0
+}
+
+fn may_press(trusted: bool, flags: u64, in_front: bool) -> bool {
+    trusted && !keys_held(flags) && in_front
+}
+
+/// Virtual machines only see real keys, so characters without one can get lost.
+pub fn typing_note(text: &str, vm_keys: bool) -> Option<String> {
+    let lost = text.chars().filter(|c| *c != '\n' && us_key(*c).is_none()).count();
+    (vm_keys && lost > 0).then(|| format!("Done. Check the text: {lost} of its characters aren't on a US keyboard"))
 }
 
 pub struct SystemKeyboard {
@@ -161,14 +208,15 @@ impl Keyboard for SystemKeyboard {
     }
 
     fn ready(&mut self) -> bool {
-        let held = unsafe { CGEventSourceFlagsState(1) } & HELD != 0;
-        !held && can_type() && front().is_some_and(|f| f.id == self.target)
+        let flags = unsafe { CGEventSourceFlagsState(1) };
+        may_press(can_type(), flags, front().is_some_and(|f| f.id == self.target))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::us_key;
+    use super::*;
+    use notchtype::config::Config;
 
     #[test]
     fn us_keys_match_apple_key_codes() {
@@ -178,5 +226,75 @@ mod tests {
             assert_eq!(us_key(c), Some((code, shift)), "{c}");
         }
         assert_eq!(us_key('é'), None);
+    }
+
+    #[test]
+    fn every_printable_us_character_has_its_own_key() {
+        let all: Vec<_> = (' '..='~').map(|c| us_key(c).unwrap_or_else(|| panic!("no key for {c:?}"))).collect();
+        let different: std::collections::HashSet<_> = all.iter().collect();
+        assert_eq!(different.len(), all.len());
+        // The gaps in Apple's key table must never match a character.
+        assert_eq!(us_key('\0'), None);
+    }
+
+    #[test]
+    fn shifted_letters_use_the_same_key_as_small_ones() {
+        for c in 'a'..='z' {
+            let (code, _) = us_key(c).unwrap();
+            assert_eq!(us_key(c.to_ascii_uppercase()), Some((code, true)), "{c}");
+        }
+    }
+
+    #[test]
+    fn nothing_is_pressed_without_permission_or_in_the_wrong_app() {
+        assert!(may_press(true, 0, true));
+        assert!(!may_press(false, 0, true));
+        assert!(!may_press(true, 0, false));
+        for held in [SHIFT, 0x4_0000, 0x8_0000, 0x10_0000] {
+            assert!(!may_press(true, held, true), "{held:#x}");
+        }
+        // Caps Lock and the Fn key are fine.
+        assert!(may_press(true, 0x1_0000 | 0x80_0000, true));
+    }
+
+    #[test]
+    fn a_pause_says_what_to_do() {
+        assert!(pause_reason(false, 0, true).unwrap().contains("Accessibility"));
+        assert!(pause_reason(false, SHIFT, false).unwrap().contains("Accessibility"));
+        assert!(pause_reason(true, SHIFT, true).unwrap().contains("Let go"));
+        // Another app is in front: the usual "go back to your text" is right.
+        assert_eq!(pause_reason(true, 0, false), None);
+        assert_eq!(pause_reason(true, SHIFT, false), None);
+    }
+
+    #[test]
+    fn copies_that_lose_their_permission_are_recognised() {
+        assert!(is_temporary_copy("/Volumes/NotchType/NotchType.app/Contents/MacOS/notchtype"));
+        assert!(is_temporary_copy("/private/var/folders/x/AppTranslocation/1/d/NotchType.app/Contents/MacOS/notchtype"));
+        assert!(!is_temporary_copy("/Applications/NotchType.app/Contents/MacOS/notchtype"));
+        assert!(!is_temporary_copy("/Volumes/Work/Applications/NotchType.app/Contents/MacOS/notchtype"));
+    }
+
+    #[test]
+    fn characters_a_virtual_machine_may_lose_are_counted() {
+        assert_eq!(typing_note("plain text\nonly", true), None);
+        assert_eq!(typing_note("café 😀", false), None);
+        assert!(typing_note("café 😀", true).unwrap().contains('2'));
+    }
+
+    #[test]
+    fn app_profiles_match_mac_app_names() {
+        let mut config = Config::default();
+        for app in ["TextEdit", "Visual Studio Code", "Éditeur"] {
+            let index = config.add_profile(app).unwrap();
+            config.profile_mut(index).typing.wpm = 100 + index as u32;
+        }
+        // macOS reports the name with or without ".app", in any mix of capitals.
+        assert_eq!(config.profile_for("textedit").typing.wpm, 101);
+        assert_eq!(config.profile_for("TextEdit.app").typing.wpm, 101);
+        assert_eq!(config.profile_for("Visual Studio Code").typing.wpm, 102);
+        assert_eq!(config.profile_for("éditeur").typing.wpm, 103);
+        assert_eq!(config.profile_for("Code"), &config.default_profile);
+        assert_eq!(config.profile_for(""), &config.default_profile);
     }
 }

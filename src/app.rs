@@ -21,6 +21,8 @@ const PILL: (f32, f32) = (180.0, 32.0);
 const PANEL: (f32, f32) = (600.0, 250.0);
 /// How long to wait for the user to click into a window after the countdown.
 const CHOOSE_WINDOW: Duration = Duration::from_secs(15);
+/// How long after opening the Mac settings to suggest a fix.
+const PERMISSION_PATIENCE: Duration = Duration::from_secs(40);
 const GROW: Duration = Duration::from_millis(170);
 const IDLE: &str = "NotchType";
 const WELCOME_PAGE: i32 = 5;
@@ -51,8 +53,9 @@ struct Run {
     waiting_since: Option<Instant>,
     /// Started from the practice button in the welcome guide.
     practice: bool,
-    /// Set once the typing thread has started.
+    /// Both are set once the typing thread has started.
     app: Option<String>,
+    target: isize,
 }
 
 pub struct App {
@@ -78,6 +81,10 @@ pub struct App {
     run_timer: Timer,
     status_timer: Timer,
     permission_timer: Timer,
+    /// When the user pressed "Open Mac settings", until the advice was shown.
+    permission_asked: Option<Instant>,
+    /// Another app holds the stop shortcut, so it can't stop this run.
+    stop_key_taken: bool,
 }
 
 pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
@@ -123,6 +130,8 @@ pub fn start(dir: PathBuf) -> Result<(), slint::PlatformError> {
         run_timer: Timer::default(),
         status_timer: Timer::default(),
         permission_timer: Timer::default(),
+        permission_asked: None,
+        stop_key_taken: false,
     };
     app.apply_look();
     let (left, top, width) = platform::screen(1.0);
@@ -166,11 +175,19 @@ impl App {
         self.hotkeys = GlobalHotKeyManager::new().ok();
         self.register_start_key();
         self._tray = make_tray();
+        if let Some(problem) = platform::location_problem() {
+            self.announce(problem, true);
+        } else if self.hotkeys.is_none() {
+            self.announce("Shortcuts don't work right now. Click the notch instead", true);
+        } else if self._tray.is_none() {
+            let key = shortcut::label(&self.config.start_hotkey);
+            self.announce(&format!("NotchType's icon could not be shown. Press {key} to open it"), true);
+        }
 
         if !self.config.welcomed {
             plugins::install_examples(&self.dir);
             self.open_settings(WELCOME_PAGE);
-        } else if self.config.hide_notch {
+        } else if self.config.hide_notch && !self.status_timer.running() {
             let _ = self.notch.hide();
         }
     }
@@ -357,21 +374,29 @@ impl App {
             return;
         }
         if !platform::can_type() {
-            return self.open_settings(WELCOME_PAGE);
+            self.open_settings(WELCOME_PAGE);
+            return self.announce("NotchType needs your permission first. See its window", true);
         }
         self.status_timer.stop();
         self.show_notch();
         self.notch.set_problem(false);
         self.notch.set_progress(0.0);
         self.notch.set_busy(true);
-        self.run =
-            Some(Run { stop: StopFlag::default(), text, seconds_left: self.config.start_delay, waiting_since: None, practice, app: None });
+        self.run = Some(Run {
+            stop: StopFlag::default(),
+            text,
+            seconds_left: self.config.start_delay,
+            waiting_since: None,
+            practice,
+            app: None,
+            target: 0,
+        });
         if self.notch.get_expanded() {
             self.close_panel();
         }
         self.stop_key = self.config.stop_hotkey.parse::<HotKey>().ok().filter(|k| Some(*k) != self.start_key);
         if let (Some(m), Some(k)) = (&self.hotkeys, self.stop_key) {
-            let _ = m.register(k);
+            self.stop_key_taken = m.register(k).is_err();
         }
         self.tick();
     }
@@ -382,7 +407,7 @@ impl App {
         if run.seconds_left > 0 {
             let status = format!("Click where to type… {}", run.seconds_left);
             run.seconds_left -= 1;
-            self.set_status(&status);
+            self.set_status(&self.with_stop_help(status));
             self.run_timer.start(TimerMode::SingleShot, Duration::from_secs(1), || with(App::tick));
             return;
         }
@@ -405,9 +430,11 @@ impl App {
         let Some(run) = &mut self.run else { return };
         let profile = self.config.profile_for(&front.app).clone();
         run.app = Some(front.app.clone());
+        run.target = front.id;
         let (stop, text) = (run.stop.clone(), std::mem::take(&mut run.text));
         let (config, dir) = (self.config.clone(), self.dir.clone());
-        self.set_status("Typing 0%");
+        let nameless = front.app.is_empty() && !config.app_profiles.is_empty();
+        self.set_status(&self.with_stop_help("Typing 0%".into()));
         std::thread::spawn(move || {
             let mut rng = fastrand::Rng::new();
             let clipboard = if placeholders::wants_clipboard(&text) {
@@ -422,7 +449,11 @@ impl App {
             }
             let text = plan::clean_text(&text);
             let steps = plan::build(&text, &profile.typing, &mut rng, |c, _| runner.as_mut().map_or(0.0, |r| r.pause_after(c)));
-            let problem = runner.and_then(|r| r.problems.into_iter().next());
+            let problem = runner
+                .and_then(|r| r.problems.into_iter().next())
+                .map(|p| format!("Done, but a plugin had a problem: {}", p.chars().take(80).collect::<String>()))
+                .or_else(|| platform::typing_note(&text, profile.typing.vm_keys))
+                .or_else(|| nameless.then(|| "Done with your usual settings: this app has no name".into()));
             let mut keyboard = SystemKeyboard::new(front.id, profile.typing.vm_keys);
             typer::run(&steps, &mut keyboard, &stop, |event| {
                 let problem = problem.clone();
@@ -431,21 +462,41 @@ impl App {
         });
     }
 
-    fn typing_event(&mut self, event: Event, plugin_problem: Option<String>) {
+    fn typing_event(&mut self, event: Event, problem: Option<String>) {
+        if event != Event::Paused {
+            self.run_timer.stop();
+        }
         match event {
             Event::Progress(p) => {
                 self.notch.set_progress(p as f32 / 100.0);
-                self.set_status(&format!("Typing {p}%"));
+                self.set_status(&self.with_stop_help(format!("Typing {p}%")));
             }
-            Event::Paused => self.set_status("Paused. Go back to your text to continue"),
+            Event::Paused => self.explain_pause(),
             Event::Resumed => self.set_status("Typing"),
-            Event::Finished => match plugin_problem {
-                Some(p) => self.finish(&format!("Done, but a plugin had a problem: {}", p.chars().take(80).collect::<String>()), true),
+            Event::Finished => match problem {
+                Some(p) => self.finish(&p, true),
                 None => self.finish("Done", false),
             },
             Event::Stopped => self.finish("Stopped", false),
             Event::Failed(message) => self.finish(&message, true),
         }
+    }
+
+    /// Says why typing is paused. The reason can change while the user fixes it.
+    fn explain_pause(&mut self) {
+        let Some(run) = &self.run else { return };
+        let reason = platform::why_paused(run.target).unwrap_or("Paused. Go back to your text to continue");
+        if self.notch.get_status() != reason {
+            self.set_status(reason);
+        }
+        self.run_timer.start(TimerMode::SingleShot, Duration::from_millis(500), || with(App::explain_pause));
+    }
+
+    fn with_stop_help(&self, status: String) -> String {
+        if !self.stop_key_taken {
+            return status;
+        }
+        format!("{status}. {} is taken, click here to stop", shortcut::label(&self.config.stop_hotkey))
     }
 
     fn stop(&mut self) {
@@ -459,6 +510,7 @@ impl App {
 
     fn finish(&mut self, message: &str, problem: bool) {
         self.run = None;
+        self.stop_key_taken = false;
         self.run_timer.stop();
         if let (Some(m), Some(k)) = (&self.hotkeys, self.stop_key.take()) {
             let _ = m.unregister(k);
@@ -544,10 +596,13 @@ impl App {
         }
         if let Some(s) = &self.settings {
             s.set_page(page);
+            s.set_needs_permission(!platform::can_type());
             let _ = s.show();
-            return;
+            return self.watch_permission();
         }
-        let Ok(s) = SettingsWindow::new() else { return };
+        let Ok(s) = SettingsWindow::new() else {
+            return self.announce("The settings window could not be opened", true);
+        };
         s.set_version(env!("CARGO_PKG_VERSION").into());
         s.set_page(page);
         s.set_app_icon(slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(&draw_icon(), ICON as u32, ICON as u32)));
@@ -600,13 +655,23 @@ impl App {
             with(|a| {
                 let folder = plugins::folder(&a.dir);
                 let _ = std::fs::create_dir_all(&folder);
-                platform::open_folder(&folder);
+                if !platform::open_folder(&folder) {
+                    a.announce("The plugin folder could not be opened", true);
+                }
             })
         });
         s.on_reload_plugins(|| with(App::reload_plugins));
         s.on_ask_permission(|| {
-            platform::ask_permission();
-            with(App::watch_permission);
+            let opened = platform::ask_permission();
+            with(|a| {
+                a.permission_asked = Some(Instant::now());
+                a.watch_permission();
+                if let Some(problem) = platform::location_problem() {
+                    a.announce(problem, true);
+                } else if !opened {
+                    a.announce("Open System Settings > Privacy & Security > Accessibility", true);
+                }
+            });
         });
         s.on_practice(|| {
             with(|a| a.begin("Hello! This is NotchType typing for you, with small pauses and the odd typo that gets fixed.".into(), true))
@@ -626,6 +691,7 @@ impl App {
             s.set_needs_permission(!platform::can_type());
             let _ = s.show();
         }
+        self.watch_permission();
     }
 
     fn page_changed(&mut self) {
@@ -673,8 +739,9 @@ impl App {
 
     fn fill_shortcuts(&self) {
         let Some(s) = &self.settings else { return };
-        s.set_start_key(shortcut::label(&self.config.start_hotkey).into());
-        s.set_stop_key(shortcut::label(&self.config.stop_hotkey).into());
+        let label = |key: &str| SharedString::from(shortcut::label_with_help(key, cfg!(target_os = "macos")));
+        s.set_start_key(label(&self.config.start_hotkey));
+        s.set_stop_key(label(&self.config.stop_hotkey));
         s.set_start_delay(self.config.start_delay as i32);
         s.set_listening(self.listening);
     }
@@ -737,7 +804,11 @@ impl App {
         self.save_soon();
     }
 
+    /// Keeps the welcome guide's permission box up to date while it is needed.
     fn watch_permission(&mut self) {
+        if platform::can_type() {
+            return;
+        }
         self.permission_timer.start(TimerMode::Repeated, Duration::from_secs(1), || {
             with(|a| {
                 let allowed = platform::can_type();
@@ -745,7 +816,12 @@ impl App {
                     s.set_needs_permission(!allowed);
                 }
                 if allowed || a.settings.is_none() {
+                    a.permission_asked = None;
                     a.permission_timer.stop();
+                } else if a.permission_asked.is_some_and(|t| t.elapsed() > PERMISSION_PATIENCE) {
+                    // After an update, macOS can show the switch as on for the old copy only.
+                    a.permission_asked = None;
+                    a.announce("Still off? Remove NotchType from the list, then add it again", true);
                 }
             })
         });

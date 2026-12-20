@@ -161,10 +161,25 @@ pub fn can_type() -> bool {
     true
 }
 
-pub fn ask_permission() {}
+/// Returns false if the settings page could not be opened.
+pub fn ask_permission() -> bool {
+    true
+}
 
-pub fn open_folder(path: &std::path::Path) {
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
+// Messages for things that only go wrong on a Mac.
+pub fn location_problem() -> Option<&'static str> {
+    None
+}
+pub fn why_paused(_target: isize) -> Option<&'static str> {
+    None
+}
+pub fn typing_note(_text: &str, _vm_keys: bool) -> Option<String> {
+    None
+}
+
+/// Returns false if the folder could not be opened.
+pub fn open_folder(path: &std::path::Path) -> bool {
+    std::process::Command::new("explorer").arg(path).spawn().is_ok()
 }
 
 fn event(vk: u16, scan: u16, flags: u32) -> INPUT {
