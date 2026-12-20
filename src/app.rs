@@ -49,6 +49,8 @@ struct Run {
     seconds_left: u32,
     /// When the countdown ended without another window in front.
     waiting_since: Option<Instant>,
+    /// Started from the practice button in the welcome guide.
+    practice: bool,
     /// Set once the typing thread has started.
     app: Option<String>,
 }
@@ -347,10 +349,10 @@ impl App {
             self.notch.set_problem(true);
             return;
         }
-        self.begin(text);
+        self.begin(text, false);
     }
 
-    fn begin(&mut self, text: String) {
+    fn begin(&mut self, text: String, practice: bool) {
         if self.run.is_some() {
             return;
         }
@@ -362,7 +364,8 @@ impl App {
         self.notch.set_problem(false);
         self.notch.set_progress(0.0);
         self.notch.set_busy(true);
-        self.run = Some(Run { stop: StopFlag::default(), text, seconds_left: self.config.start_delay, waiting_since: None, app: None });
+        self.run =
+            Some(Run { stop: StopFlag::default(), text, seconds_left: self.config.start_delay, waiting_since: None, practice, app: None });
         if self.notch.get_expanded() {
             self.close_panel();
         }
@@ -385,7 +388,7 @@ impl App {
         }
         match platform::front() {
             Some(f) if f.blocked => self.finish("That app runs as administrator, so Windows won't let NotchType type in it.", true),
-            Some(f) if !f.own => self.launch(f),
+            Some(f) if self.run.as_ref().is_some_and(|r| f.accepts_typing(self.is_notch(&f), r.practice)) => self.launch(f),
             _ => {
                 // Giving up matters: otherwise a click much later would start the typing.
                 let Some(run) = &mut self.run else { return };
@@ -606,7 +609,7 @@ impl App {
             with(App::watch_permission);
         });
         s.on_practice(|| {
-            with(|a| a.begin("Hello! This is NotchType typing for you, with small pauses and the odd typo that gets fixed.".into()))
+            with(|a| a.begin("Hello! This is NotchType typing for you, with small pauses and the odd typo that gets fixed.".into(), true))
         });
         s.on_finish_welcome(close_settings);
         s.window().on_close_requested(|| {
